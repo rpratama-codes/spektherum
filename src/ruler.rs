@@ -1,0 +1,159 @@
+/// Layout constants matching Spek-X's spectrogram geometry.
+pub const LPAD: f32 = 60.0;
+pub const TPAD: f32 = 60.0;
+pub const RPAD: f32 = 92.0;
+pub const BPAD: f32 = 40.0;
+pub const GAP: f32 = 10.0;
+pub const RULER: f32 = 10.0;
+pub const TICK_GAP: f32 = 10.0;
+pub const TICK_LEN: f32 = 4.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum RulerPosition {
+    Top,
+    Right,
+    Bottom,
+    Left,
+}
+
+#[derive(Debug, Clone)]
+pub struct RulerTick {
+    pub label: String,
+    /// Coordinate along the ruler axis relative to ruler origin (`x` or `y`).
+    pub pos: f32,
+}
+
+pub struct RulerSpec<'a> {
+    pub pos: RulerPosition,
+    pub factors: &'a [i32],
+    pub min_units: i32,
+    pub max_units: i32,
+    pub spacing: f64,
+    pub scale: f64,
+    pub offset: f64,
+    pub formatter: fn(i32) -> String,
+}
+
+impl<'a> RulerSpec<'a> {
+    /// Compute all ticks to draw given the measured extent (`width` for Top/Bottom,
+    /// `height` for Left/Right) of the sample label.
+    pub fn ticks(&self, sample_label_extent: f64) -> Vec<RulerTick> {
+        let mut factor = 0;
+        for &f in self.factors {
+            if (self.scale * f as f64).abs() >= self.spacing * sample_label_extent {
+                factor = f;
+                break;
+            }
+        }
+
+        let mut out = Vec::new();
+        out.push(self.make_tick(self.min_units));
+        if self.max_units != self.min_units {
+            out.push(self.make_tick(self.max_units));
+        }
+
+        if factor > 0 {
+            let mut tick = self.min_units + factor;
+            while tick < self.max_units {
+                if (self.scale * (self.max_units - tick) as f64).abs()
+                    < sample_label_extent * 1.2
+                {
+                    break;
+                }
+                out.push(self.make_tick(tick));
+                tick += factor;
+            }
+        }
+
+        out
+    }
+
+    fn make_tick(&self, tick: i32) -> RulerTick {
+        let label = (self.formatter)(tick);
+        let value = match self.pos {
+            RulerPosition::Top | RulerPosition::Bottom => tick,
+            RulerPosition::Left | RulerPosition::Right => self.max_units + self.min_units - tick,
+        };
+        let pos = (self.offset + self.scale * (value - self.min_units) as f64) as f32;
+        RulerTick { label, pos }
+    }
+}
+
+pub const TIME_FACTORS: &[i32] = &[
+    1,
+    2,
+    5,
+    10,
+    20,
+    30,
+    60,
+    2 * 60,
+    5 * 60,
+    10 * 60,
+    20 * 60,
+    30 * 60,
+];
+
+pub const FREQ_FACTORS: &[i32] = &[1000, 2000, 5000, 10000, 20000];
+pub const DENSITY_FACTORS: &[i32] = &[1, 2, 5, 10, 20, 50];
+
+pub fn format_time(unit: i32) -> String {
+    format!("{}:{:02}", unit / 60, unit % 60)
+}
+
+pub fn format_freq(unit: i32) -> String {
+    format!("{} kHz", unit / 1000)
+}
+
+pub fn format_density(unit: i32) -> String {
+    format!("{} dB", -unit)
+}
+
+pub fn time_ruler_spec(spec_width: f64, duration: f64) -> RulerSpec<'static> {
+    RulerSpec {
+        pos: RulerPosition::Bottom,
+        factors: TIME_FACTORS,
+        min_units: 0,
+        max_units: duration as i32,
+        spacing: 1.5,
+        scale: if duration > 0.0 {
+            spec_width / duration
+        } else {
+            0.0
+        },
+        offset: 0.0,
+        formatter: format_time,
+    }
+}
+
+pub fn freq_ruler_spec(spec_height: f64, sample_rate: u32) -> RulerSpec<'static> {
+    let freq = (sample_rate / 2) as i32;
+    RulerSpec {
+        pos: RulerPosition::Left,
+        factors: FREQ_FACTORS,
+        min_units: 0,
+        max_units: freq,
+        spacing: 3.0,
+        scale: if freq > 0 {
+            spec_height / freq as f64
+        } else {
+            0.0
+        },
+        offset: 0.0,
+        formatter: format_freq,
+    }
+}
+
+pub fn density_ruler_spec(spec_height: f64, urange: i32, lrange: i32) -> RulerSpec<'static> {
+    RulerSpec {
+        pos: RulerPosition::Right,
+        factors: DENSITY_FACTORS,
+        min_units: -urange,
+        max_units: -lrange,
+        spacing: 3.0,
+        scale: spec_height / (lrange - urange) as f64,
+        offset: spec_height,
+        formatter: format_density,
+    }
+}
