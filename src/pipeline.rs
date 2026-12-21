@@ -1,0 +1,287 @@
+use std::f32::consts::PI;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use crate::audio::{AudioDecoder, AudioInfo, IntervalSpec, probe_audio};
+use crate::fft::FftPlan;
+
+pub const DEFAULT_FFT_BITS: u32 = 11;
+pub const MIN_FFT_BITS: u32 = 8;
+pub const MAX_FFT_BITS: u32 = 14;
+pub const MIN_RANGE: i32 = -140;
+pub const MAX_RANGE: i32 = 0;
+pub const DEFAULT_URANGE: i32 = 0;
+pub const DEFAULT_LRANGE: i32 = -120;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WindowFunction {
+    #[default]
+    Hann,
+    Hamming,
+    BlackmanHarris,
+}
+
+impl WindowFunction {
+    pub fn next(self) -> Self {
+        match self {
+            WindowFunction::Hann => WindowFunction::Hamming,
+            WindowFunction::Hamming => WindowFunction::BlackmanHarris,
+            WindowFunction::BlackmanHarris => WindowFunction::Hann,
+        }
+    }
+
+    pub fn prev(self) -> Self {
+        match self {
+            WindowFunction::Hann => WindowFunction::BlackmanHarris,
+            WindowFunction::Hamming => WindowFunction::Hann,
+            WindowFunction::BlackmanHarris => WindowFunction::Hamming,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            WindowFunction::Hann => "Hann",
+            WindowFunction::Hamming => "Hamming",
+            WindowFunction::BlackmanHarris => "Blackman-Harris",
+        }
+    }
+
+    fn coeff(self, i: usize, coss: &[f32], n: usize) -> f32 {
+        match self {
+            WindowFunction::Hann => 0.5 * (1.0 - coss[i]),
+            WindowFunction::Hamming => 0.53836 - 0.46164 * coss[i],
+            WindowFunction::BlackmanHarris => {
+                0.35875 - 0.48829 * coss[i] + 0.14128 * coss[(2 * i) % n]
+                    - 0.01168 * coss[(3 * i) % n]
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct PipelineConfig {
+    pub path: PathBuf,
+    pub stream: usize,
+    pub channel: usize,
+    pub window_function: WindowFunction,
+    pub fft_bits: u32,
+    pub samples: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct PipelineMeta {
+    pub info: AudioInfo,
+    pub stream: usize,
+    pub channel: usize,
+    pub fft_size: usize,
+    pub window_function: WindowFunction,
+}
+
+impl PipelineMeta {
+    pub fn description(&self, show_detailed_description: bool) -> String {
+        format_description(&self.info, self.stream, self.channel, self.fft_size, self.window_function, show_detailed_description)
+    }
+}
+
+/// Format the stream properties line identically to C++ `spek_pipeline_desc`.
+pub fn format_description(
+    info: &AudioInfo,
+    stream: usize,
+    channel: usize,
+    nfft: usize,
+    window_function: WindowFunction,
+    show_detailed_description: bool,
+) -> String {
+    let mut items: Vec<String> = Vec::new();
+
+    if !info.codec_name.is_empty() {
+        items.push(info.codec_name.clone());
+    }
+    if info.bit_rate > 0 {
+        items.push(format!("{} kbps", (info.bit_rate + 500) / 1000));
+    }
+    if info.sample_rate > 0 {
+        items.push(format!("{} Hz", info.sample_rate));
+    }
+    if info.bits_per_sample > 0 && info.bit_rate == 0 {
+        if info.bits_per_sample == 1 {
+            items.push("1 bit".to_string());
+        } else {
+            items.push(format!("{} bits", info.bits_per_sample));
+        }
+    }
+    if info.channels > 0 {
+        items.push(format!("channel {} / {}", channel + 1, info.channels));
+    }
+    if show_detailed_description && info.error.is_ok() {
+        items.push(format!("W:{nfft}"));
+        items.push(format!("F:{}", window_function.name()));
+    }
+
+    let desc = items.join(", ");
+    let error_string = info.error.message();
+
+    if desc.is_empty() {
+        error_string.to_string()
+    } else if stream < info.streams && info.streams != 1 {
+        format!("Stream {} / {}: {}", stream + 1, info.streams, desc)
+    } else if !error_string.is_empty() {
+        format!("{error_string}: {desc}")
+    } else {
+        desc
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum PipelineEvent {
+    Metadata(PipelineMeta),
+    Columns(Vec<(usize, Vec<f32>)>),
+    Finished,
+}
+
+/// Run the full Spek analysis pipeline, calling `on_event` with metadata, batched
+/// spectrogram columns, and completion. Respects `cancel` for immediate abort.
+pub fn run_pipeline<F>(config: &PipelineConfig, cancel: &Arc<AtomicBool>, mut on_event: F)
+where
+    F: FnMut(PipelineEvent),
+{
+    let info = probe_audio(&config.path, config.stream);
+    let mut plan = FftPlan::new(config.fft_bits);
+    let nfft = plan.input_size();
+    let bands = plan.output_size();
+
+    let safe_channel = if info.channels > 0 {
+        config.channel.min(info.channels - 1)
+    } else {
+        0
+    };
+
+    let meta = PipelineMeta {
+        info: info.clone(),
+        stream: config.stream,
+        channel: safe_channel,
+        fft_size: nfft,
+        window_function: config.window_function,
+    };
+
+    if cancel.load(Ordering::Relaxed) {
+        return;
+    }
+
+    on_event(PipelineEvent::Metadata(meta));
+
+    if !info.error.is_ok() || config.samples == 0 {
+        on_event(PipelineEvent::Finished);
+        return;
+    }
+
+    let mut decoder = match AudioDecoder::open(&info, safe_channel) {
+        Ok(d) => d,
+        Err(_) => {
+            on_event(PipelineEvent::Finished);
+            return;
+        }
+    };
+
+    let interval = IntervalSpec::from_info(&info, config.samples);
+
+    // Precompute window coefficients directly (matches C++ coss + get_window).
+    let cf = 2.0 * PI / (nfft as f32 - 1.0);
+    let coss: Vec<f32> = (0..nfft).map(|i| (cf * i as f32).cos()).collect();
+    let window: Vec<f32> = (0..nfft)
+        .map(|i| config.window_function.coeff(i, &coss, nfft))
+        .collect();
+
+    // Circular buffer holding at least the most recent `nfft` frames.
+    let mut ring = vec![0.0f32; nfft];
+    let mut ring_pos = 0usize;
+
+    let mut output = vec![0.0f32; bands];
+    let mut sample_col = 0usize;
+    let mut frames = 0i64;
+    let mut num_fft = 0i64;
+    let mut acc_error = 0i64;
+
+    let mut chunk = Vec::new();
+    let mut batch: Vec<(usize, Vec<f32>)> = Vec::with_capacity(16);
+    const BATCH_SIZE: usize = 8;
+
+    'outer: while decoder.read_samples(&mut chunk) > 0 {
+        if cancel.load(Ordering::Relaxed) {
+            return;
+        }
+
+        for &val in &chunk {
+            ring[ring_pos] = val;
+            ring_pos += 1;
+            if ring_pos == nfft {
+                ring_pos = 0;
+            }
+            frames += 1;
+
+            let int_full =
+                acc_error < interval.error_base && frames == interval.frames_per_interval;
+            let int_over =
+                acc_error >= interval.error_base && frames == 1 + interval.frames_per_interval;
+
+            if frames % (nfft as i64) == 0 || ((int_full || int_over) && num_fft == 0) {
+                let input = plan.input_mut();
+                // Oldest sample in the ring is at `ring_pos`.
+                let first_len = nfft - ring_pos;
+                for i in 0..first_len {
+                    input[i] = ring[ring_pos + i] * window[i];
+                }
+                for i in 0..ring_pos {
+                    input[first_len + i] = ring[i] * window[first_len + i];
+                }
+
+                plan.execute();
+                num_fft += 1;
+                let fft_out = plan.output();
+                for i in 0..bands {
+                    output[i] += fft_out[i];
+                }
+            }
+
+            if int_full || int_over {
+                if int_over {
+                    acc_error -= interval.error_base;
+                } else {
+                    acc_error += interval.error_per_interval;
+                }
+
+                let inv = 1.0 / (num_fft.max(1) as f32);
+                for v in &mut output {
+                    *v *= inv;
+                }
+
+                if sample_col == config.samples {
+                    break 'outer;
+                }
+
+                batch.push((sample_col, output.clone()));
+                sample_col += 1;
+
+                if batch.len() >= BATCH_SIZE {
+                    if cancel.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    on_event(PipelineEvent::Columns(std::mem::take(&mut batch)));
+                }
+
+                output.fill(0.0);
+                frames = 0;
+                num_fft = 0;
+            }
+        }
+    }
+
+    if !batch.is_empty() && !cancel.load(Ordering::Relaxed) {
+        on_event(PipelineEvent::Columns(batch));
+    }
+
+    if !cancel.load(Ordering::Relaxed) {
+        on_event(PipelineEvent::Finished);
+    }
+}
