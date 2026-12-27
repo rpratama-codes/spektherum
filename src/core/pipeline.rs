@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::audio::{AudioDecoder, AudioInfo, IntervalSpec, probe_audio};
-use crate::fft::FftPlan;
+use crate::core::audio::{AudioDecoder, AudioInfo, IntervalSpec, probe_audio};
+use crate::core::fft::FftPlan;
 
 pub const DEFAULT_FFT_BITS: u32 = 11;
 pub const MIN_FFT_BITS: u32 = 8;
@@ -80,11 +80,18 @@ pub struct PipelineMeta {
 
 impl PipelineMeta {
     pub fn description(&self, show_detailed_description: bool) -> String {
-        format_description(&self.info, self.stream, self.channel, self.fft_size, self.window_function, show_detailed_description)
+        format_description(
+            &self.info,
+            self.stream,
+            self.channel,
+            self.fft_size,
+            self.window_function,
+            show_detailed_description,
+        )
     }
 }
 
-/// Format the stream properties line identically to C++ `spek_pipeline_desc`.
+/// Format the stream properties line displayed above the spectrogram.
 pub fn format_description(
     info: &AudioInfo,
     stream: usize,
@@ -186,7 +193,6 @@ where
 
     let interval = IntervalSpec::from_info(&info, config.samples);
 
-    // Precompute window coefficients directly (matches C++ coss + get_window).
     let cf = 2.0 * PI / (nfft as f32 - 1.0);
     let coss: Vec<f32> = (0..nfft).map(|i| (cf * i as f32).cos()).collect();
     let window: Vec<f32> = (0..nfft)

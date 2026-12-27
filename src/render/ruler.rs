@@ -9,9 +9,7 @@ pub const TICK_GAP: f32 = 10.0;
 pub const TICK_LEN: f32 = 4.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum RulerPosition {
-    Top,
     Right,
     Bottom,
     Left,
@@ -36,7 +34,7 @@ pub struct RulerSpec<'a> {
 }
 
 impl<'a> RulerSpec<'a> {
-    /// Compute all ticks to draw given the measured extent (`width` for Top/Bottom,
+    /// Compute all ticks to draw given the measured extent (`width` for Bottom,
     /// `height` for Left/Right) of the sample label.
     pub fn ticks(&self, sample_label_extent: f64) -> Vec<RulerTick> {
         let mut factor = 0;
@@ -56,9 +54,7 @@ impl<'a> RulerSpec<'a> {
         if factor > 0 {
             let mut tick = self.min_units + factor;
             while tick < self.max_units {
-                if (self.scale * (self.max_units - tick) as f64).abs()
-                    < sample_label_extent * 1.2
-                {
+                if (self.scale * (self.max_units - tick) as f64).abs() < sample_label_extent * 1.2 {
                     break;
                 }
                 out.push(self.make_tick(tick));
@@ -72,7 +68,7 @@ impl<'a> RulerSpec<'a> {
     fn make_tick(&self, tick: i32) -> RulerTick {
         let label = (self.formatter)(tick);
         let value = match self.pos {
-            RulerPosition::Top | RulerPosition::Bottom => tick,
+            RulerPosition::Bottom => tick,
             RulerPosition::Left | RulerPosition::Right => self.max_units + self.min_units - tick,
         };
         let pos = (self.offset + self.scale * (value - self.min_units) as f64) as f32;
@@ -155,5 +151,27 @@ pub fn density_ruler_spec(spec_height: f64, urange: i32, lrange: i32) -> RulerSp
         scale: spec_height / (lrange - urange) as f64,
         offset: spec_height,
         formatter: format_density,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formatters_match_expected_labels() {
+        assert_eq!(format_time(0), "0:00");
+        assert_eq!(format_time(125), "2:05");
+        assert_eq!(format_freq(24_000), "24 kHz");
+        assert_eq!(format_density(120), "-120 dB");
+    }
+
+    #[test]
+    fn ruler_generates_endpoints_and_intermediate_ticks() {
+        let spec = freq_ruler_spec(400.0, 48_000);
+        let ticks = spec.ticks(12.0);
+        assert!(ticks.iter().any(|t| t.label == "0 kHz"));
+        assert!(ticks.iter().any(|t| t.label == "24 kHz"));
+        assert!(ticks.len() > 2);
     }
 }

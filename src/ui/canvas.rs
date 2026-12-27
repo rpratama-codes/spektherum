@@ -4,11 +4,11 @@ use iced::widget::canvas::{self, Geometry, Path, Stroke, Text};
 use iced::widget::image::Handle;
 use iced::{Color, Font, Point, Rectangle, Renderer, Size, Theme, font};
 
-use crate::render::{PACKAGE_NAME, PACKAGE_VERSION};
-use crate::ruler::{
+use crate::render::ruler::{
     BPAD, GAP, LPAD, RPAD, RULER, TICK_GAP, TICK_LEN, TPAD, density_ruler_spec, freq_ruler_spec,
     time_ruler_spec,
 };
+use crate::{PACKAGE_NAME, PACKAGE_VERSION};
 
 pub struct SpectrogramCanvas<'a> {
     pub spec_handle: Option<&'a Handle>,
@@ -21,7 +21,6 @@ pub struct SpectrogramCanvas<'a> {
     pub urange: i32,
     pub lrange: i32,
     pub is_loading: bool,
-    pub hover_info: Option<String>,
 }
 
 const FONT_NORMAL_SIZE: f32 = 12.0;
@@ -53,7 +52,10 @@ fn trim_display_text(s: &str, max_width: f32, avg_char_w: f32, trim_end: bool) -
     if trim_end {
         format!("{}...", chars[..keep].iter().collect::<String>())
     } else {
-        format!("...{}", chars[chars.len() - keep..].iter().collect::<String>())
+        format!(
+            "...{}",
+            chars[chars.len() - keep..].iter().collect::<String>()
+        )
     }
 }
 
@@ -94,10 +96,7 @@ impl<'a, Message> canvas::Program<Message> for SpectrogramCanvas<'a> {
         });
         frame.fill_text(Text {
             content: PACKAGE_VERSION.to_string(),
-            position: Point::new(
-                badge_x + 52.0,
-                TPAD - 2.0 * GAP - normal_h - small_h,
-            ),
+            position: Point::new(badge_x + 52.0, TPAD - 2.0 * GAP - normal_h - small_h),
             color: Color::from_rgb(0.85, 0.85, 0.85),
             size: FONT_SMALL_SIZE.into(),
             font: Font::DEFAULT,
@@ -211,7 +210,6 @@ impl<'a, Message> canvas::Program<Message> for SpectrogramCanvas<'a> {
                 let secs = time_sec - (mins as f64 * 60.0);
                 let readout = format!("{mins}:{secs:04.1}  |  {:.2} kHz", freq_hz / 1000.0);
 
-                // Subtle dashed/translucent crosshair
                 let cross_stroke = Stroke::default()
                     .with_color(Color::from_rgba(1.0, 1.0, 1.0, 0.25))
                     .with_width(1.0);
@@ -224,7 +222,6 @@ impl<'a, Message> canvas::Program<Message> for SpectrogramCanvas<'a> {
                     cross_stroke,
                 );
 
-                // Compact translucent label near top-right corner of spectrogram
                 let box_w = 132.0;
                 let box_h = 20.0;
                 let bx = LPAD + spec_w - box_w - 6.0;
@@ -246,7 +243,10 @@ impl<'a, Message> canvas::Program<Message> for SpectrogramCanvas<'a> {
             }
 
             // White border around spectrogram
-            let border = Path::rectangle(Point::new(LPAD + 0.5, TPAD + 0.5), Size::new(spec_w, spec_h));
+            let border = Path::rectangle(
+                Point::new(LPAD + 0.5, TPAD + 0.5),
+                Size::new(spec_w, spec_h),
+            );
             frame.stroke(&border, white_stroke);
 
             // Palette bar
@@ -274,16 +274,6 @@ impl<'a, Message> canvas::Program<Message> for SpectrogramCanvas<'a> {
                 let line = Path::line(Point::new(rx, y), Point::new(rx + TICK_LEN, y));
                 frame.stroke(&line, white_stroke);
             }
-        }
-
-        if let Some(info) = &self.hover_info {
-            frame.fill_text(Text {
-                content: info.clone(),
-                position: Point::new(LPAD, h - 14.0),
-                color: Color::from_rgb(0.75, 0.75, 0.75),
-                size: 10.0.into(),
-                ..Text::default()
-            });
         }
 
         vec![frame.into_geometry()]

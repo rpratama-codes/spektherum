@@ -5,26 +5,24 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use futures::SinkExt;
-use iced::keyboard::{self, Key, Modifiers};
-use iced::widget::{
-    Space, button, canvas, checkbox, column, container, image, opaque, row, rule, stack, text,
-};
-use iced::{Alignment, Background, Border, Color, Element, Length, Size, Subscription, Task, Theme, event, window};
+use iced::widget::{canvas, column, image, stack};
+use iced::{Element, Length, Size, Subscription, Task, Theme, event, window};
 
-use crate::fft::bits_to_bands;
-use crate::palette::{Palette, build_palette_rgba};
-use crate::pipeline::{
+use crate::config::Preferences;
+use crate::core::fft::bits_to_bands;
+use crate::core::palette::{Palette, build_palette_rgba};
+use crate::core::pipeline::{
     DEFAULT_FFT_BITS, DEFAULT_LRANGE, DEFAULT_URANGE, MAX_FFT_BITS, MAX_RANGE, MIN_FFT_BITS,
     MIN_RANGE, PipelineConfig, PipelineEvent, PipelineMeta, WindowFunction, run_pipeline,
 };
-use crate::preferences::Preferences;
-use crate::render::{PACKAGE_NAME, PACKAGE_VERSION, RenderParams, SpectrogramBuffer, save_png};
-use crate::ruler::{LPAD, RPAD, RULER};
-use crate::spectrogram_widget::SpectrogramCanvas;
-
-const TOOLBAR_HEIGHT: f32 = 38.0;
-const STATUSBAR_HEIGHT: f32 = 24.0;
-const ICON_PNG: &[u8] = include_bytes!("../data/icons/48x48/spek.png");
+use crate::render::ruler::{LPAD, RPAD, RULER};
+use crate::render::{RenderParams, SpectrogramBuffer, save_png};
+use crate::ui::canvas::SpectrogramCanvas;
+use crate::ui::message::{ActiveModal, LaunchConfig, Message};
+use crate::ui::modals::{about_modal, modal_backdrop, preferences_modal};
+use crate::ui::shortcuts::{handle_runtime_event, map_shortcut};
+use crate::ui::widgets::{STATUSBAR_HEIGHT, TOOLBAR_HEIGHT, ToolbarState, statusbar, toolbar};
+use crate::{ICON_PNG, PACKAGE_VERSION};
 
 const AUDIO_EXTENSIONS: &[&str] = &[
     "3gp", "aac", "ac3", "aif", "aifc", "aiff", "amr", "awb", "ape", "au", "dts", "flac", "flv",
@@ -32,63 +30,34 @@ const AUDIO_EXTENSIONS: &[&str] = &[
     "ra", "ram", "snd", "wav", "wma", "wv",
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ActiveModal {
-    None,
-    Preferences,
-    About,
-}
+/// Launch the Iced GUI application.
+pub fn run(config: LaunchConfig) -> iced::Result {
+    let width = config.width;
+    let height = config.height;
+    let icon = window::icon::from_file_data(ICON_PNG, Some(::image::ImageFormat::Png)).ok();
 
-#[derive(Debug, Clone)]
-pub enum Message {
-    OpenFileDialog,
-    FileSelected(Option<PathBuf>),
-    SaveFileDialog,
-    SavePathSelected(Option<PathBuf>),
-    OpenPreferences,
-    OpenAbout,
-    CloseModal,
-    OpenHelp,
-    OpenWebsite,
-    Quit,
-
-    // Preferences toggles
-    ToggleHideFullPath(bool),
-    ToggleShowDetailedDesc(bool),
-
-    // Analysis parameter controls
-    NextChannel,
-    PrevChannel,
-    NextStream,
-    PrevStream,
-    NextWindowFn,
-    PrevWindowFn,
-    NextPalette,
-    PrevPalette,
-    IncFftBits,
-    DecFftBits,
-    IncUpperRange,
-    DecUpperRange,
-    IncLowerRange,
-    DecLowerRange,
-
-    // Runtime & pipeline events
-    WindowResized(Size),
-    ResizeDebounceTick(u64),
-    FileDropped(PathBuf),
-    KeyPressed {
-        key: Key,
-        modified_key: Key,
-        modifiers: Modifiers,
-    },
-    PipelineUpdate(u64, PipelineEvent),
-}
-
-pub struct LaunchConfig {
-    pub initial_file: Option<PathBuf>,
-    pub width: u32,
-    pub height: u32,
-    pub preferences: Preferences,
+    iced::application(
+        move || {
+            SpekApp::boot(LaunchConfig {
+                initial_file: config.initial_file.clone(),
+                width,
+                height,
+                preferences: config.preferences.clone(),
+            })
+        },
+        SpekApp::update,
+        SpekApp::view,
+    )
+    .title(SpekApp::title)
+    .theme(SpekApp::theme)
+    .subscription(SpekApp::subscription)
+    .window(window::Settings {
+        size: Size::new(width as f32, height as f32),
+        min_size: Some(Size::new(360.0, 260.0)),
+        icon,
+        ..window::Settings::default()
+    })
+    .run()
 }
 
 pub struct SpekApp {
@@ -595,7 +564,15 @@ impl SpekApp {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        let toolbar = self.view_toolbar();
+        let bar = toolbar(ToolbarState {
+            palette: self.palette,
+            window_function: self.window_function,
+            fft_bits: self.fft_bits,
+            channels: self.channels,
+            channel: self.channel,
+            streams: self.streams,
+            stream: self.stream,
+        });
 
         let title = self.display_title();
         let description = self.display_description();
@@ -613,209 +590,30 @@ impl SpekApp {
             urange: self.urange,
             lrange: self.lrange,
             is_loading: self.is_loading,
-            hover_info: None,
         })
         .width(Length::Fill)
         .height(Length::Fill);
 
-        let statusbar = self.view_statusbar();
+        let status = statusbar(
+            self.status_notice.as_deref(),
+            self.is_loading,
+            self.lrange,
+            self.urange,
+        );
 
-        let main_layout = column![toolbar, spec_canvas, statusbar]
+        let main_layout = column![bar, spec_canvas, status]
             .width(Length::Fill)
             .height(Length::Fill);
 
         match self.active_modal {
             ActiveModal::None => main_layout.into(),
             ActiveModal::Preferences => {
-                let modal = self.view_preferences_modal();
-                stack![main_layout, modal_backdrop(modal)].into()
+                stack![main_layout, modal_backdrop(preferences_modal(&self.prefs))].into()
             }
             ActiveModal::About => {
-                let modal = self.view_about_modal();
-                stack![main_layout, modal_backdrop(modal)].into()
+                stack![main_layout, modal_backdrop(about_modal(&self.icon_handle))].into()
             }
         }
-    }
-
-    fn view_toolbar(&self) -> Element<'_, Message> {
-        let mut bar = row![
-            toolbar_button("Open", Message::OpenFileDialog),
-            toolbar_button("Save PNG", Message::SaveFileDialog),
-            toolbar_button("Preferences", Message::OpenPreferences),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center);
-
-        bar = bar.push(Space::new().width(10));
-        bar = bar.push(chip_button(
-            format!("Palette: {}", self.palette.name()),
-            Message::NextPalette,
-        ));
-        bar = bar.push(chip_button(
-            format!("Window: {}", self.window_function.name()),
-            Message::NextWindowFn,
-        ));
-        bar = bar.push(chip_button(
-            format!("FFT: {}", 1usize << self.fft_bits),
-            Message::IncFftBits,
-        ));
-
-        if self.channels > 1 {
-            bar = bar.push(chip_button(
-                format!("Ch: {}/{}", self.channel + 1, self.channels),
-                Message::NextChannel,
-            ));
-        }
-        if self.streams > 1 {
-            bar = bar.push(chip_button(
-                format!("Stream: {}/{}", self.stream + 1, self.streams),
-                Message::NextStream,
-            ));
-        }
-
-        bar = bar.push(Space::new().width(Length::Fill));
-        bar = bar.push(toolbar_button("Help", Message::OpenHelp));
-        bar = bar.push(toolbar_button("About", Message::OpenAbout));
-
-        container(bar)
-            .width(Length::Fill)
-            .height(Length::Fixed(TOOLBAR_HEIGHT))
-            .padding([4, 8])
-            .style(|_theme| container::Style {
-                background: Some(Background::Color(Color::from_rgb(0.11, 0.12, 0.14))),
-                border: Border {
-                    color: Color::from_rgb(0.22, 0.23, 0.26),
-                    width: 0.0,
-                    radius: 0.0.into(),
-                },
-                ..Default::default()
-            })
-            .into()
-    }
-
-    fn view_statusbar(&self) -> Element<'_, Message> {
-        let left_text = if let Some(notice) = &self.status_notice {
-            notice.clone()
-        } else if self.is_loading {
-            "Analyzing audio stream...".to_string()
-        } else {
-            format!(
-                "dB: {}..{}  |  Keys: [p] Palette  [f] Window  [w] FFT  [l/u] dB  [c] Ch  [s] Stream",
-                self.lrange, self.urange
-            )
-        };
-
-        let content = row![
-            text(left_text)
-                .size(11)
-                .color(Color::from_rgb(0.72, 0.74, 0.78)),
-            Space::new().width(Length::Fill),
-            text(format!("{PACKAGE_NAME} {PACKAGE_VERSION}"))
-                .size(11)
-                .color(Color::from_rgb(0.55, 0.58, 0.62)),
-        ]
-        .align_y(Alignment::Center);
-
-        container(content)
-            .width(Length::Fill)
-            .height(Length::Fixed(STATUSBAR_HEIGHT))
-            .padding([3, 10])
-            .style(|_theme| container::Style {
-                background: Some(Background::Color(Color::from_rgb(0.08, 0.09, 0.11))),
-                ..Default::default()
-            })
-            .into()
-    }
-
-    fn view_preferences_modal(&self) -> Element<'_, Message> {
-        let content = column![
-            text("Preferences").size(18).color(Color::WHITE),
-            rule::horizontal(1),
-            text("General")
-                .size(14)
-                .color(Color::from_rgb(0.85, 0.88, 0.92)),
-            checkbox(self.prefs.hide_full_path)
-                .label("Show filename only")
-                .on_toggle(Message::ToggleHideFullPath),
-            checkbox(self.prefs.show_detailed_description)
-                .label("Show detailed description (FFT size & window function)")
-                .on_toggle(Message::ToggleShowDetailedDesc),
-            Space::new().height(8),
-            row![
-                Space::new().width(Length::Fill),
-                button(text("OK").size(13))
-                    .padding([6, 18])
-                    .on_press(Message::CloseModal),
-            ],
-        ]
-        .spacing(12)
-        .width(Length::Fixed(380.0));
-
-        modal_card(content.into())
-    }
-
-    fn view_about_modal(&self) -> Element<'_, Message> {
-        let header = row![
-            image(self.icon_handle.clone()).width(48).height(48),
-            column![
-                text(format!("{PACKAGE_NAME} {PACKAGE_VERSION}"))
-                    .size(19)
-                    .color(Color::WHITE),
-                text("Spek - Acoustic Spectrum Analyser (Rust + Iced)")
-                    .size(13)
-                    .color(Color::from_rgb(0.78, 0.80, 0.84)),
-            ]
-            .spacing(3),
-        ]
-        .spacing(12)
-        .align_y(Alignment::Center);
-
-        let shortcuts = "\
-Shortcuts:
-  Ctrl+O / Ctrl+S  Open audio / Save PNG
-  Ctrl+E           Preferences
-  F1 / Shift+F1    Online manual / About
-  p / P            Cycle palette (Spectrum, SoX, Mono)
-  f / F            Cycle window (Hann, Hamming, Blackman-Harris)
-  w / W            Increase / decrease FFT window size
-  l / L, u / U     Adjust lower / upper dBFS dynamic range
-  c / C, s / S     Switch audio channel / audio stream";
-
-        let content = column![
-            header,
-            rule::horizontal(1),
-            text("Copyright (c) 2010-2013 Alexander Kojevnikov and contributors.\nSpek-X by Mike Wang & contributors.")
-                .size(12)
-                .color(Color::from_rgb(0.76, 0.78, 0.82)),
-            container(
-                text(shortcuts)
-                    .size(11.5)
-                    .color(Color::from_rgb(0.82, 0.85, 0.90))
-            )
-            .padding(10)
-            .width(Length::Fill)
-            .style(|_theme| container::Style {
-                background: Some(Background::Color(Color::from_rgb(0.08, 0.09, 0.11))),
-                border: Border {
-                    color: Color::from_rgb(0.22, 0.24, 0.28),
-                    width: 1.0,
-                    radius: 4.0.into(),
-                },
-                ..Default::default()
-            }),
-            row![
-                toolbar_button("Spek-X Website", Message::OpenWebsite),
-                Space::new().width(Length::Fill),
-                button(text("Close").size(13))
-                    .padding([6, 18])
-                    .on_press(Message::CloseModal),
-            ]
-            .align_y(Alignment::Center),
-        ]
-        .spacing(12)
-        .width(Length::Fixed(440.0));
-
-        modal_card(content.into())
     }
 }
 
@@ -824,141 +622,4 @@ fn make_palette_handle(palette: Palette, fft_bits: u32) -> image::Handle {
     let w = RULER as u32;
     let rgba = build_palette_rgba(palette, w, h);
     image::Handle::from_rgba(w, h, rgba)
-}
-
-fn toolbar_button(label: &str, msg: Message) -> Element<'_, Message> {
-    button(text(label).size(12.5))
-        .padding([5, 10])
-        .style(button::secondary)
-        .on_press(msg)
-        .into()
-}
-
-fn chip_button(label: String, msg: Message) -> Element<'static, Message> {
-    button(text(label).size(11.5))
-        .padding([4, 8])
-        .style(|_theme, status| {
-            let bg = match status {
-                button::Status::Hovered => Color::from_rgb(0.24, 0.26, 0.31),
-                button::Status::Pressed => Color::from_rgb(0.18, 0.20, 0.24),
-                _ => Color::from_rgb(0.17, 0.19, 0.23),
-            };
-            button::Style {
-                background: Some(Background::Color(bg)),
-                text_color: Color::from_rgb(0.90, 0.92, 0.95),
-                border: Border {
-                    color: Color::from_rgb(0.28, 0.30, 0.36),
-                    width: 1.0,
-                    radius: 4.0.into(),
-                },
-                ..Default::default()
-            }
-        })
-        .on_press(msg)
-        .into()
-}
-
-fn modal_card<'a>(content: Element<'a, Message>) -> Element<'a, Message> {
-    container(content)
-        .padding(18)
-        .style(|_theme| container::Style {
-            background: Some(Background::Color(Color::from_rgb(0.13, 0.14, 0.17))),
-            border: Border {
-                color: Color::from_rgb(0.32, 0.35, 0.42),
-                width: 1.0,
-                radius: 8.0.into(),
-            },
-            ..Default::default()
-        })
-        .into()
-}
-
-fn modal_backdrop<'a>(modal: Element<'a, Message>) -> Element<'a, Message> {
-    opaque(
-        container(modal)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .center_x(Length::Fill)
-            .center_y(Length::Fill)
-            .style(|_theme| container::Style {
-                background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.62))),
-                ..Default::default()
-            }),
-    )
-}
-
-fn handle_runtime_event(ev: iced::Event) -> Option<Message> {
-    match ev {
-        iced::Event::Window(window::Event::Resized(size)) => Some(Message::WindowResized(size)),
-        iced::Event::Window(window::Event::FileDropped(path)) => Some(Message::FileDropped(path)),
-        iced::Event::Keyboard(keyboard::Event::KeyPressed {
-            key,
-            modified_key,
-            modifiers,
-            ..
-        }) => Some(Message::KeyPressed {
-            key,
-            modified_key,
-            modifiers,
-        }),
-        _ => None,
-    }
-}
-
-fn map_shortcut(
-    key: Key,
-    modified_key: Key,
-    modifiers: Modifiers,
-    modal_open: bool,
-) -> Option<Message> {
-    if key == Key::Named(keyboard::key::Named::Escape) && modal_open {
-        return Some(Message::CloseModal);
-    }
-
-    if key == Key::Named(keyboard::key::Named::F1) {
-        return if modifiers.shift() {
-            Some(Message::OpenAbout)
-        } else {
-            Some(Message::OpenHelp)
-        };
-    }
-
-    if modifiers.control() && !modifiers.alt() {
-        if let Key::Character(c) = key.as_ref() {
-            return match c.to_ascii_lowercase().as_str() {
-                "o" => Some(Message::OpenFileDialog),
-                "s" => Some(Message::SaveFileDialog),
-                "e" => Some(Message::OpenPreferences),
-                "q" => Some(Message::Quit),
-                _ => None,
-            };
-        }
-        return None;
-    }
-
-    if modal_open || modifiers.alt() || modifiers.logo() {
-        return None;
-    }
-
-    if let Key::Character(c) = modified_key.as_ref() {
-        return match c {
-            "c" => Some(Message::NextChannel),
-            "C" => Some(Message::PrevChannel),
-            "f" => Some(Message::NextWindowFn),
-            "F" => Some(Message::PrevWindowFn),
-            "l" => Some(Message::IncLowerRange),
-            "L" => Some(Message::DecLowerRange),
-            "p" => Some(Message::NextPalette),
-            "P" => Some(Message::PrevPalette),
-            "s" => Some(Message::NextStream),
-            "S" => Some(Message::PrevStream),
-            "u" => Some(Message::IncUpperRange),
-            "U" => Some(Message::DecUpperRange),
-            "w" => Some(Message::IncFftBits),
-            "W" => Some(Message::DecFftBits),
-            _ => None,
-        };
-    }
-
-    None
 }

@@ -23,11 +23,18 @@ jobs:
 
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
-      - name: Run unit and audio sample tests
+      - name: Check formatting and lints
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Run unit and integration tests
         run: cargo test --locked -- --nocapture
 
       - name: Build release binary
@@ -40,9 +47,3 @@ jobs:
           ./target/release/spek tests/samples/2ch-48000Hz-16bps.flac /tmp/spek-ci-test.png 800 500
           test -s /tmp/spek-ci-test.png
           file /tmp/spek-ci-test.png
-
-      - name: Upload Linux release binary
-        uses: actions/upload-artifact@v4
-        with:
-          name: spek-linux-x86_64
-          path: target/release/spek
