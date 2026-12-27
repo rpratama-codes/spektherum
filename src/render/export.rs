@@ -1,8 +1,9 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use ab_glyph::{Font, FontVec, PxScale, ScaleFont, point};
-use image::{Rgba, RgbaImage, imageops};
+use image::{DynamicImage, Rgba, RgbaImage, imageops};
 
 use crate::core::palette::{Palette, build_palette_rgba};
 use crate::render::buffer::SpectrogramBuffer;
@@ -12,7 +13,71 @@ use crate::render::ruler::{
 };
 use crate::{PACKAGE_NAME, PACKAGE_VERSION};
 
-/// Parameters required to render a complete spectrogram image (for PNG export).
+/// Supported raster formats for spectrogram image export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ExportImageFormat {
+    #[default]
+    Png,
+    Jpeg,
+    Webp,
+    Bmp,
+}
+
+impl ExportImageFormat {
+    pub const ALL: [ExportImageFormat; 4] = [
+        ExportImageFormat::Png,
+        ExportImageFormat::Jpeg,
+        ExportImageFormat::Webp,
+        ExportImageFormat::Bmp,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ExportImageFormat::Png => "PNG",
+            ExportImageFormat::Jpeg => "JPEG",
+            ExportImageFormat::Webp => "WebP",
+            ExportImageFormat::Bmp => "BMP",
+        }
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            ExportImageFormat::Png => "png",
+            ExportImageFormat::Jpeg => "jpg",
+            ExportImageFormat::Webp => "webp",
+            ExportImageFormat::Bmp => "bmp",
+        }
+    }
+
+    pub fn config_value(self) -> &'static str {
+        match self {
+            ExportImageFormat::Png => "png",
+            ExportImageFormat::Jpeg => "jpeg",
+            ExportImageFormat::Webp => "webp",
+            ExportImageFormat::Bmp => "bmp",
+        }
+    }
+
+    pub fn from_str_lossy(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "jpg" | "jpeg" => ExportImageFormat::Jpeg,
+            "webp" => ExportImageFormat::Webp,
+            "bmp" => ExportImageFormat::Bmp,
+            _ => ExportImageFormat::Png,
+        }
+    }
+
+    fn to_image_format(self) -> image::ImageFormat {
+        match self {
+            ExportImageFormat::Png => image::ImageFormat::Png,
+            ExportImageFormat::Jpeg => image::ImageFormat::Jpeg,
+            ExportImageFormat::Webp => image::ImageFormat::WebP,
+            ExportImageFormat::Bmp => image::ImageFormat::Bmp,
+        }
+    }
+}
+
+/// Parameters required to render a complete spectrogram image (for image export).
 pub struct RenderParams<'a> {
     pub width: u32,
     pub height: u32,
@@ -26,7 +91,81 @@ pub struct RenderParams<'a> {
     pub description: &'a str,
 }
 
+fn fc_match_font_file(pattern: &str) -> Option<PathBuf> {
+    let out = Command::new("fc-match")
+        .args([pattern, "--format=%{file}"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if path.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(path))
+    }
+}
+
+fn detect_os_sans_family_for_export() -> Option<String> {
+    let out = Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "font-name"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let trimmed = raw.trim().trim_matches(|c| c == '\'' || c == '"').trim();
+    let before_comma = trimmed.split(',').next().unwrap_or(trimmed).trim();
+    let mut tokens: Vec<&str> = before_comma.split_whitespace().collect();
+    while let Some(last) = tokens.last() {
+        let num = last.trim_end_matches("px").trim_end_matches("pt");
+        if !num.is_empty() && num.parse::<f32>().is_ok() {
+            tokens.pop();
+        } else {
+            break;
+        }
+    }
+    let family = tokens.join(" ");
+    if family.is_empty() {
+        None
+    } else {
+        Some(family)
+    }
+}
+
 fn load_system_font(bold: bool) -> Option<FontVec> {
+    // 1. Prefer the current OS desktop theme font resolved via fontconfig.
+    let mut dynamic_candidates: Vec<PathBuf> = Vec::new();
+    if let Some(family) = detect_os_sans_family_for_export() {
+        let pattern = if bold {
+            format!("{family}:bold")
+        } else {
+            family
+        };
+        if let Some(p) = fc_match_font_file(&pattern) {
+            dynamic_candidates.push(p);
+        }
+    }
+    let generic = if bold {
+        "sans-serif:bold"
+    } else {
+        "sans-serif"
+    };
+    if let Some(p) = fc_match_font_file(generic) {
+        dynamic_candidates.push(p);
+    }
+
+    for path in dynamic_candidates {
+        if let Ok(bytes) = fs::read(&path)
+            && let Ok(font) = FontVec::try_from_vec(bytes)
+        {
+            return Some(font);
+        }
+    }
+
+    // 2. Fallback to standard Linux static TrueType font paths.
     let candidates: &[&str] = if bold {
         &[
             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
@@ -360,9 +499,34 @@ pub fn render_to_image(params: &RenderParams<'_>) -> RgbaImage {
 }
 
 pub fn save_png(path: &Path, params: &RenderParams<'_>) -> Result<(), String> {
+    save_image(path, params, ExportImageFormat::Png)
+}
+
+/// Renders and saves the spectrogram image in the requested raster format.
+/// Automatically creates missing parent directories.
+pub fn save_image(
+    path: &Path,
+    params: &RenderParams<'_>,
+    format: ExportImageFormat,
+) -> Result<(), String> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create folder {}: {e}", parent.display()))?;
+    }
+
     let img = render_to_image(params);
-    img.save(path)
-        .map_err(|e| format!("Failed to save PNG {}: {e}", path.display()))
+    let result = match format {
+        ExportImageFormat::Jpeg => {
+            // JPEG does not support alpha; convert RGBA -> RGB cleanly.
+            let rgb = DynamicImage::ImageRgba8(img).to_rgb8();
+            rgb.save_with_format(path, format.to_image_format())
+        }
+        ExportImageFormat::Png | ExportImageFormat::Webp | ExportImageFormat::Bmp => {
+            img.save_with_format(path, format.to_image_format())
+        }
+    };
+
+    result.map_err(|e| format!("Failed to save {} {}: {e}", format.name(), path.display()))
 }
 
 #[cfg(test)]
@@ -449,5 +613,38 @@ mod tests {
         let start_trimmed = trim_text(&font, scale, long, 120.0, false);
         assert!(start_trimmed.starts_with("..."));
         assert!(measure_text(&font, scale, &start_trimmed).0 <= 120.0);
+    }
+
+    #[test]
+    fn save_image_writes_png_jpeg_webp_and_bmp() {
+        let mut buf = SpectrogramBuffer::new(16, 8);
+        for col in 0..16 {
+            buf.set_column(col, &[-30.0; 8], Palette::Spectrum, -120, 0);
+        }
+        let params = RenderParams {
+            width: 240,
+            height: 180,
+            buffer: &buf,
+            palette: Palette::Spectrum,
+            urange: 0,
+            lrange: -120,
+            duration: 5.0,
+            sample_rate: 44_100,
+            title: "demo.flac",
+            description: "FLAC, 44100 Hz",
+        };
+
+        let pid = std::process::id();
+        for fmt in ExportImageFormat::ALL {
+            let out = std::env::temp_dir().join(format!(
+                "spektherum_fmt_test_{pid}_{}.{}",
+                fmt.config_value(),
+                fmt.extension()
+            ));
+            save_image(&out, &params, fmt).unwrap_or_else(|e| panic!("save {fmt:?} failed: {e}"));
+            let meta = fs::metadata(&out).expect("saved file metadata");
+            assert!(meta.len() > 100, "unexpectedly tiny {fmt:?} output");
+            let _ = fs::remove_file(&out);
+        }
     }
 }

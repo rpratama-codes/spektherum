@@ -1,6 +1,6 @@
 pub mod buffer;
-pub mod png;
+pub mod export;
 pub mod ruler;
 
 pub use buffer::SpectrogramBuffer;
-pub use png::{RenderParams, render_to_image, save_png};
+pub use export::{ExportImageFormat, RenderParams, render_to_image, save_image, save_png};

@@ -119,7 +119,7 @@ pub fn run_headless_png(
 
     let cancel = Arc::new(AtomicBool::new(false));
     run_pipeline(&config, &cancel, |ev| match ev {
-        PipelineEvent::Metadata(m) => meta = Some(m),
+        PipelineEvent::Metadata(m) => meta = Some(*m),
         PipelineEvent::Columns(cols) => {
             for (col, vals) in cols {
                 buffer.set_column(col, &vals, palette, lrange, urange);
