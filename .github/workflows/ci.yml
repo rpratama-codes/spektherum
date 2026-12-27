@@ -35,7 +35,7 @@ jobs:
           cargo clippy --all-targets --locked -- -D warnings
 
       - name: Run unit and integration tests
-        run: cargo test --locked -- --nocapture
+        run: cargo test --locked -- --show-output
 
       - name: Build release binary
         run: cargo build --release --locked
