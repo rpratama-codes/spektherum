@@ -39,6 +39,23 @@ cargo run -- path/to/audio.flac
 cargo run -- path/to/audio.flac output.png 900 600
 ```
 
+## AppImage Packaging (Linux)
+
+Bundle an already-built `target/release/spek` into an AppImage:
+
+```bash
+make appimage
+```
+
+Or rebuild the release binary and bundle it in one step:
+
+```bash
+make appimage-build
+# or: ./scripts/bundle-appimage.sh --build
+```
+
+The generated AppImage is written to `target/appimage/Spek-<version>-<arch>.AppImage` (automatically downloads `appimagetool` into `target/appimage/tools/` if not already installed).
+
 ## Keyboard Shortcuts
 
 - `Ctrl+O`: Open audio file
@@ -55,8 +72,31 @@ cargo run -- path/to/audio.flac output.png 900 600
 - `l` / `L`: Increase / decrease lower dBFS limit
 - `u` / `U`: Increase / decrease upper dBFS limit
 
-## Testing
+## Project Layout
+
+```text
+src/
+├── lib.rs              # Library root & shared constants/assets
+├── main.rs             # Thin binary entrypoint
+├── cli.rs              # CLI argument parsing & headless PNG export
+├── config.rs           # INI preferences (~/.config/spek/preferences)
+├── core/               # Audio probing/decoding, FFT, palettes, analysis pipeline
+├── render/             # Spectrogram buffer, ruler geometry, offscreen PNG renderer
+└── ui/                 # Iced application, canvas, toolbar/statusbar, modals, shortcuts
+tests/
+├── audio_samples.rs    # Codec probing & decoding integration tests
+├── headless_export.rs  # End-to-end headless PNG export tests
+└── samples/            # Audio test fixtures
+data/                   # Linux desktop launcher & hicolor icons
+scripts/                # AppImage bundling & license generation scripts
+```
+
+## Testing & Linting
 
 ```bash
-cargo test
+make check
+# or individually:
+cargo fmt --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
 ```
