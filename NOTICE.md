@@ -64,6 +64,7 @@ Spektherum depends on open-source Rust crates and invokes `ffmpeg` / `ffprobe` a
 * [serde](https://github.com/serde-rs/serde) — MIT OR Apache-2.0 (see [lic/serde](lic/serde))
 * [serde_json](https://github.com/serde-rs/json) — MIT OR Apache-2.0 (see [lic/serde_json](lic/serde_json))
 * [tokio](https://github.com/tokio-rs/tokio) — MIT (see [lic/tokio](lic/tokio))
+* [wayland-client](https://github.com/Smithay/wayland-rs) — MIT (see [lic/wayland-client](lic/wayland-client))
 
 ### Runtime Dependencies
 

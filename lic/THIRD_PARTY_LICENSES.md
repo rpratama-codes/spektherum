@@ -18,6 +18,7 @@ Regenerate with `make licenses` (`python3 scripts/generate-licenses.py`).
 | `serde` | `1.0.230` | `MIT OR Apache-2.0` | [lic/serde](./serde) | <https://github.com/serde-rs/serde> |
 | `serde_json` | `1.0.157` | `MIT OR Apache-2.0` | [lic/serde_json](./serde_json) | <https://github.com/serde-rs/json> |
 | `tokio` | `1.55.0` | `MIT` | [lic/tokio](./tokio) | <https://github.com/tokio-rs/tokio> |
+| `wayland-client` | `0.31.15` | `MIT` | [lic/wayland-client](./wayland-client) | <https://github.com/smithay/wayland-rs> |
 
 ## License Distribution (All Resolved Crates)
 
