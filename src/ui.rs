@@ -1,9 +1,15 @@
 pub mod app;
 pub mod canvas;
+pub mod context_menu;
+pub mod dialogs;
+pub mod info_panel;
+pub mod input;
+pub mod menubar;
 pub mod message;
-pub mod modals;
-pub mod shortcuts;
-pub mod widgets;
+pub mod text_editing;
+pub mod typography;
+#[cfg(target_os = "linux")]
+pub mod wayland_dnd;
 
 pub use app::run;
-pub use message::{ActiveModal, LaunchConfig, Message};
+pub use message::{ActiveDialog, ActiveMenu, LaunchConfig, Message};

@@ -2,12 +2,13 @@ use iced::alignment;
 use iced::mouse;
 use iced::widget::canvas::{self, Geometry, Path, Stroke, Text};
 use iced::widget::image::Handle;
-use iced::{Color, Font, Point, Rectangle, Renderer, Size, Theme, font};
+use iced::{Color, Point, Rectangle, Renderer, Size, Theme};
 
 use crate::render::ruler::{
     BPAD, GAP, LPAD, RPAD, RULER, TICK_GAP, TICK_LEN, TPAD, density_ruler_spec, freq_ruler_spec,
     time_ruler_spec,
 };
+use crate::ui::typography;
 use crate::{PACKAGE_NAME, PACKAGE_VERSION};
 
 pub struct SpectrogramCanvas<'a> {
@@ -23,16 +24,9 @@ pub struct SpectrogramCanvas<'a> {
     pub is_loading: bool,
 }
 
-const FONT_NORMAL_SIZE: f32 = 12.0;
-const FONT_LARGE_SIZE: f32 = 13.5;
-const FONT_SMALL_SIZE: f32 = 10.8;
-
-fn bold_font() -> Font {
-    Font {
-        weight: font::Weight::Bold,
-        ..Font::DEFAULT
-    }
-}
+const FONT_NORMAL_SIZE: f32 = typography::SIZE_MENU;
+const FONT_LARGE_SIZE: f32 = typography::SIZE_HEADING;
+const FONT_SMALL_SIZE: f32 = typography::SIZE_CAPTION;
 
 /// Approximate character width trim for canvas display text so long paths
 /// never collide with the Spektherum version badge.
@@ -84,6 +78,10 @@ impl<'a, Message> canvas::Program<Message> for SpectrogramCanvas<'a> {
         let large_h = FONT_LARGE_SIZE * 1.25;
         let small_h = FONT_SMALL_SIZE * 1.25;
 
+        let ui_regular = typography::font_regular();
+        let ui_bold = typography::font_bold();
+        let ui_mono = typography::font_mono();
+
         // Top-right Spektherum version badge (stacked so name and version never overlap)
         let badge_x = w - RPAD + GAP;
         frame.fill_text(Text {
@@ -91,7 +89,7 @@ impl<'a, Message> canvas::Program<Message> for SpectrogramCanvas<'a> {
             position: Point::new(badge_x, TPAD - GAP - small_h - normal_h - 2.0),
             color: Color::WHITE,
             size: FONT_NORMAL_SIZE.into(),
-            font: bold_font(),
+            font: ui_bold,
             ..Text::default()
         });
         frame.fill_text(Text {
@@ -99,7 +97,7 @@ impl<'a, Message> canvas::Program<Message> for SpectrogramCanvas<'a> {
             position: Point::new(badge_x, TPAD - GAP - small_h),
             color: Color::from_rgb(0.85, 0.85, 0.85),
             size: FONT_SMALL_SIZE.into(),
-            font: Font::DEFAULT,
+            font: ui_regular,
             ..Text::default()
         });
 
@@ -113,10 +111,12 @@ impl<'a, Message> canvas::Program<Message> for SpectrogramCanvas<'a> {
                 frame.draw_image(spec_rect, handle);
             } else if !self.has_file {
                 frame.fill_text(Text {
-                    content: "Drop an audio file here or press Ctrl+O to open".to_string(),
+                    content: "Drop an audio file here, double-click, or press Ctrl+O to open"
+                        .to_string(),
                     position: Point::new(LPAD + spec_w / 2.0, TPAD + spec_h / 2.0),
-                    color: Color::from_rgb(0.55, 0.55, 0.55),
-                    size: 14.0.into(),
+                    color: typography::COLOR_MUTED,
+                    size: typography::SIZE_HEADING.into(),
+                    font: ui_regular,
                     align_x: iced::widget::text::Alignment::Center,
                     align_y: alignment::Vertical::Center,
                     ..Text::default()
@@ -131,7 +131,7 @@ impl<'a, Message> canvas::Program<Message> for SpectrogramCanvas<'a> {
                     position: Point::new(LPAD, TPAD - 2.0 * GAP - normal_h - large_h),
                     color: Color::WHITE,
                     size: FONT_LARGE_SIZE.into(),
-                    font: bold_font(),
+                    font: ui_bold,
                     ..Text::default()
                 });
             }
@@ -149,7 +149,7 @@ impl<'a, Message> canvas::Program<Message> for SpectrogramCanvas<'a> {
                     position: Point::new(LPAD, TPAD - GAP - normal_h),
                     color: Color::WHITE,
                     size: FONT_NORMAL_SIZE.into(),
-                    font: Font::DEFAULT,
+                    font: ui_regular,
                     ..Text::default()
                 });
             }
@@ -166,6 +166,7 @@ impl<'a, Message> canvas::Program<Message> for SpectrogramCanvas<'a> {
                         position: Point::new(x, y + TICK_GAP),
                         color: Color::WHITE,
                         size: FONT_SMALL_SIZE.into(),
+                        font: ui_regular,
                         align_x: iced::widget::text::Alignment::Center,
                         align_y: alignment::Vertical::Top,
                         ..Text::default()
@@ -186,6 +187,7 @@ impl<'a, Message> canvas::Program<Message> for SpectrogramCanvas<'a> {
                         position: Point::new(LPAD - TICK_GAP, y),
                         color: Color::WHITE,
                         size: FONT_SMALL_SIZE.into(),
+                        font: ui_regular,
                         align_x: iced::widget::text::Alignment::Right,
                         align_y: alignment::Vertical::Center,
                         ..Text::default()
@@ -222,7 +224,7 @@ impl<'a, Message> canvas::Program<Message> for SpectrogramCanvas<'a> {
                     cross_stroke,
                 );
 
-                let box_w = 132.0;
+                let box_w = 148.0;
                 let box_h = 20.0;
                 let bx = LPAD + spec_w - box_w - 6.0;
                 let by = TPAD + 6.0;
@@ -234,8 +236,9 @@ impl<'a, Message> canvas::Program<Message> for SpectrogramCanvas<'a> {
                 frame.fill_text(Text {
                     content: readout,
                     position: Point::new(bx + box_w / 2.0, by + box_h / 2.0),
-                    color: Color::from_rgb(0.95, 0.95, 0.95),
-                    size: 10.5.into(),
+                    color: typography::COLOR_PRIMARY,
+                    size: typography::SIZE_BADGE.into(),
+                    font: ui_mono,
                     align_x: iced::widget::text::Alignment::Center,
                     align_y: alignment::Vertical::Center,
                     ..Text::default()
@@ -267,6 +270,7 @@ impl<'a, Message> canvas::Program<Message> for SpectrogramCanvas<'a> {
                     position: Point::new(rx + TICK_GAP, y),
                     color: Color::WHITE,
                     size: FONT_SMALL_SIZE.into(),
+                    font: ui_regular,
                     align_x: iced::widget::text::Alignment::Left,
                     align_y: alignment::Vertical::Center,
                     ..Text::default()
