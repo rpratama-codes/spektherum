@@ -7,7 +7,13 @@ Spektherum \- Acoustic Spectrum Analyser
 \f[C]spektherum\f[] [\f[I]OPTION\f[] \f[I]\&...\f[]] [\f[I]FILE\f[]] [\f[I]PNG\f[]] [\f[I]WIDTH\f[]] [\f[I]HEIGHT\f[]]
 .SH DESCRIPTION
 .PP
-\f[I]Spektherum\f[] generates a spectrogram for the input audio file.
+\f[I]Spektherum\f[] (pronounced \f[I]spek\-teh\-HEH\-rum\f[],
+/ˌspɛk.təˈhɛ.rəm/, stress on the third syllable) generates a spectrogram
+for the input audio file.
+Its name is inspired by the color spectrum and the audiophile jargon
+used to describe tonal character and coloration\[em]such as
+\f[I]bright\f[], \f[I]warm\f[], \f[I]dark\f[], \f[I]cold\f[],
+\f[I]colored\f[], and \f[I]neutral\f[].
 .SH ARGUMENTS
 .TP
 \f[I]FILE\f[]
@@ -39,17 +45,37 @@ On macOS use the Command key instead of Ctrl.
 .SS Menu
 .TP
 .B \f[C]Ctrl\-O\f[]
-Open a new file.
+Open a new audio file.
 .RS
 .RE
 .TP
 .B \f[C]Ctrl\-S\f[]
-Save the spectrogram as an image file.
+Open the Save Spectrogram dialog to export the spectrogram as PNG, JPEG,
+WebP, or BMP with selectable resolution presets (Canvas, HD, Full HD,
+QHD, 4K UHD, or Custom).
+Disabled when no audio file or spectrogram data is loaded.
+.RS
+.RE
+.TP
+.B \f[C]Ctrl\-Shift\-S\f[]
+Save edited metadata tags to the audio file after confirming the
+irreversible\-save warning dialog.
 .RS
 .RE
 .TP
 .B \f[C]Ctrl\-E\f[]
-Show the preferences dialog.
+Show the preferences dialog (display options and default spectrogram
+export folder, naming template, and format).
+.RS
+.RE
+.TP
+.B \f[C]Ctrl\-Q\f[]
+Quit \f[I]Spektherum\f[].
+.RS
+.RE
+.TP
+.B \f[C]Esc\f[]
+Close the active menu, context menu, or popup dialog window.
 .RS
 .RE
 .TP
@@ -60,6 +86,21 @@ Open online manual in the browser.
 .TP
 .B \f[C]Shift\-F1\f[]
 Show the about dialog.
+.RS
+.RE
+.SS Text Editing & Interaction
+.TP
+.B \f[C]Ctrl\-Z\f[], \f[C]Ctrl\-Y\f[] / \f[C]Ctrl\-Shift\-Z\f[]
+Undo or redo edits in metadata tag fields and dialog text inputs.
+.RS
+.RE
+.TP
+.B Mouse
+Drag and drop an audio file onto the window (Wayland and X11),
+double\-click the empty spectrogram area to open a file, drag the
+splitter bar to resize the \f[C]ffprobe\f[] file information panel
+(double\-click to reset), or right\-click text and inputs for
+Copy/Cut/Paste/Undo/Redo actions.
 .RS
 .RE
 .SS Spectrogram
@@ -101,7 +142,10 @@ Change the DFT window size.
 .SH FILES
 .TP
 .B \f[I]~/.config/spektherum/preferences\f[]
-The configuration file for \f[I]Spektherum\f[], stored in a simple INI format.
+The configuration file for \f[I]Spektherum\f[], stored in a simple INI
+format with \f[C][general]\f[] display/window settings and
+\f[C][export]\f[] spectrogram save defaults (save folder falling back to
+\f[I]~/Documents\f[], filename template, and image format).
 .RS
 .RE
 .SH AUTHORS

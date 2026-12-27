@@ -23,10 +23,10 @@ Preserve the Rust 2024 library + binary layout (`foo.rs` + `foo/`, no `mod.rs`):
 - `src/lib.rs`: Crate root and single-source constants (`PACKAGE_NAME`, `PACKAGE_VERSION`, `ICON_PNG`).
 - `src/main.rs`: Thin entrypoint — parses CLI flags and dispatches to `cli::run_headless_png` or `ui::run`.
 - `src/core/`: Pure audio/DSP domain (`audio`, `fft`, `palette`, `pipeline`). **Never import `iced` or UI crates here.**
-- `src/render/`: Offscreen spectrogram buffer (`buffer`), axis geometry (`ruler`), and PNG renderer (`png`). Depends only on `core::palette`.
-- `src/config.rs`: INI preferences (`~/.config/spektherum/preferences`).
+- `src/render/`: Offscreen spectrogram buffer (`buffer`), axis geometry (`ruler`), and multi-format image exporter (`export`). Depends only on `core::palette`.
+- `src/config.rs`: INI preferences (`~/.config/spektherum/preferences`) and spectrogram export folder/naming defaults.
 - `src/cli.rs`: `clap` arguments and headless PNG export.
-- `src/ui/`: Iced GUI (`app`, `canvas`, `message`, `modals`, `shortcuts`, `widgets`).
+- `src/ui/`: Multi-window Iced GUI (`app`, `canvas`, `context_menu`, `dialogs`, `info_panel`, `input`, `menubar`, `message`, `text_editing`, `typography`, `wayland_dnd`).
 - `tests/`: Integration tests (`audio_samples.rs`, `headless_export.rs`) using fixtures in `tests/samples/`.
 - `data/`: Linux desktop launcher (`spektherum.desktop`) and hicolor icons (`icons/`).
 - `scripts/`: `bundle-appimage.sh` and `generate-licenses.py`.
@@ -68,7 +68,7 @@ make check
    make appimage-build
    ```
    Output: `target/appimage/Spektherum-<version>-<arch>.AppImage`.
-   `scripts/bundle-appimage.sh` validates `data/spektherum.desktop`, installs hicolor icons + a `256x256` PNG rendered from `data/icons/scalable/spektherum.svg`, bundles `LICENSE`, `NOTICE.md`, `lic/`, and `man/spektherum.1`, and auto-caches `appimagetool` under `target/appimage/tools/`.
+   `scripts/bundle-appimage.sh` validates `data/spektherum.desktop`, installs hicolor icons (`16x16` through `512x512` + `scalable/spektherum.svg`) using the pre-rendered `256x256` PNG for the top-level AppImage icon / `.DirIcon`, bundles `LICENSE`, `NOTICE.md`, `lic/`, and `man/spektherum.1`, and auto-caches `appimagetool` under `target/appimage/tools/`.
 3. Verify the built AppImage:
    ```bash
    ./target/appimage/Spektherum-*-x86_64.AppImage --version
