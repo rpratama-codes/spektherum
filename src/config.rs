@@ -179,4 +179,47 @@ mod tests {
         assert_eq!(reparsed.window_width, prefs.window_width);
         assert_eq!(reparsed.window_height, prefs.window_height);
     }
+
+    #[test]
+    fn parses_comments_bool_variants_and_min_dimensions() {
+        let ini = "\
+# comment line
+; another comment
+[general]
+language = en_US
+hidepath = YES
+showdetails = true
+width = 100
+height = 50
+custom_key = custom_val
+
+[extra]
+foo = bar
+";
+        let prefs = Preferences::parse_ini(ini);
+        assert_eq!(prefs.language, "en_US");
+        assert!(prefs.hide_full_path);
+        assert!(prefs.show_detailed_description);
+        // Dimensions below 200 are ignored in favor of defaults
+        assert_eq!(prefs.window_width, DEFAULT_WIDTH);
+        assert_eq!(prefs.window_height, DEFAULT_HEIGHT);
+
+        // Unknown keys and sections are preserved on serialization
+        let dumped = prefs.to_ini();
+        assert!(dumped.contains("language=en_US"));
+        assert!(dumped.contains("custom_key=custom_val"));
+        assert!(dumped.contains("[extra]\nfoo=bar"));
+    }
+
+    #[test]
+    fn parse_bool_handles_truthy_and_falsy() {
+        assert!(parse_bool("1"));
+        assert!(parse_bool("true"));
+        assert!(parse_bool("TRUE"));
+        assert!(parse_bool("yes"));
+        assert!(!parse_bool("0"));
+        assert!(!parse_bool("false"));
+        assert!(!parse_bool("no"));
+        assert!(!parse_bool(""));
+    }
 }

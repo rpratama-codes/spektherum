@@ -170,8 +170,40 @@ mod tests {
     fn ruler_generates_endpoints_and_intermediate_ticks() {
         let spec = freq_ruler_spec(400.0, 48_000);
         let ticks = spec.ticks(12.0);
-        assert!(ticks.iter().any(|t| t.label == "0 kHz"));
-        assert!(ticks.iter().any(|t| t.label == "24 kHz"));
+        let zero = ticks.iter().find(|t| t.label == "0 kHz").unwrap();
+        let nyq = ticks.iter().find(|t| t.label == "24 kHz").unwrap();
+        assert!((zero.pos - 400.0).abs() < 1e-3);
+        assert!((nyq.pos - 0.0).abs() < 1e-3);
         assert!(ticks.len() > 2);
+    }
+
+    #[test]
+    fn time_and_density_ruler_tick_positions() {
+        // Zero duration produces only the 0:00 origin tick
+        let zero_time = time_ruler_spec(500.0, 0.0);
+        let zt_ticks = zero_time.ticks(34.0);
+        assert_eq!(zt_ticks.len(), 1);
+        assert_eq!(zt_ticks[0].label, "0:00");
+        assert_eq!(zt_ticks[0].pos, 0.0);
+
+        // Positive duration spans 0.0 .. spec_width
+        let time = time_ruler_spec(600.0, 120.0);
+        let t_ticks = time.ticks(34.0);
+        assert!(t_ticks.iter().any(|t| t.label == "0:00" && t.pos == 0.0));
+        assert!(
+            t_ticks
+                .iter()
+                .any(|t| t.label == "2:00" && (t.pos - 600.0).abs() < 1e-3)
+        );
+        assert!(t_ticks.len() > 2);
+
+        // Density ruler spans 0 dB (top = 0.0) to -120 dB (bottom = spec_height)
+        let density = density_ruler_spec(300.0, 0, -120);
+        let d_ticks = density.ticks(12.0);
+        let top = d_ticks.iter().find(|t| t.label == "0 dB").unwrap();
+        let bot = d_ticks.iter().find(|t| t.label == "-120 dB").unwrap();
+        assert!((top.pos - 0.0).abs() < 1e-3);
+        assert!((bot.pos - 300.0).abs() < 1e-3);
+        assert!(d_ticks.iter().all(|t| (0.0..=300.0).contains(&t.pos)));
     }
 }

@@ -279,3 +279,32 @@ impl<'a, Message> canvas::Program<Message> for SpectrogramCanvas<'a> {
         vec![frame.into_geometry()]
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trim_display_text_handles_widths_and_utf8() {
+        assert_eq!(trim_display_text("", 100.0, 7.0, true), "");
+        assert_eq!(trim_display_text("hello", 0.0, 7.0, true), "");
+        assert_eq!(trim_display_text("hello", 100.0, 7.0, true), "hello");
+
+        // Width allowing <= 3 characters returns "..."
+        assert_eq!(trim_display_text("abcdef", 21.0, 7.0, true), "...");
+
+        // End trim and start trim
+        assert_eq!(trim_display_text("abcdefghij", 49.0, 7.0, true), "abcd...");
+        assert_eq!(trim_display_text("abcdefghij", 49.0, 7.0, false), "...ghij");
+
+        // Multi-byte UTF-8 characters do not panic on char boundaries
+        assert_eq!(
+            trim_display_text("音楽ファイル.flac", 49.0, 7.0, true),
+            "音楽ファ..."
+        );
+        assert_eq!(
+            trim_display_text("音楽ファイル.flac", 49.0, 7.0, false),
+            "...flac"
+        );
+    }
+}

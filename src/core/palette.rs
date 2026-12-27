@@ -129,3 +129,76 @@ pub fn build_palette_rgba(palette: Palette, width: u32, height: u32) -> Vec<u8> 
     }
     pixels
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn palette_cycling_and_names() {
+        let all = [Palette::Spectrum, Palette::Sox, Palette::Mono];
+        for p in all {
+            assert_eq!(p.next().prev(), p);
+            assert_eq!(p.prev().next(), p);
+            assert!(!p.name().is_empty());
+        }
+        assert_eq!(Palette::Spectrum.next(), Palette::Sox);
+        assert_eq!(Palette::Sox.next(), Palette::Mono);
+        assert_eq!(Palette::Mono.next(), Palette::Spectrum);
+        assert_eq!(Palette::Spectrum.name(), "Spectrum");
+        assert_eq!(Palette::Sox.name(), "SoX");
+        assert_eq!(Palette::Mono.name(), "Mono");
+    }
+
+    #[test]
+    fn palette_rgba_bounds_and_monotonic_mono() {
+        let levels = [-0.5, 0.0, 0.1, 0.25, 0.4, 0.5, 0.75, 0.9, 1.0, 1.5];
+        for p in [Palette::Spectrum, Palette::Sox, Palette::Mono] {
+            for &lvl in &levels {
+                let px = palette_rgba(p, lvl);
+                assert_eq!(px[3], 255, "alpha must be opaque for {p:?} at {lvl}");
+            }
+        }
+
+        // Mono palette endpoints and monotonicity
+        assert_eq!(palette_rgba(Palette::Mono, 0.0), [0, 0, 0, 255]);
+        assert_eq!(palette_rgba(Palette::Mono, 0.5), [128, 128, 128, 255]);
+        assert_eq!(palette_rgba(Palette::Mono, 1.0), [255, 255, 255, 255]);
+        let mut prev = 0u8;
+        for i in 0..=100 {
+            let px = palette_rgba(Palette::Mono, i as f64 / 100.0);
+            assert_eq!(px[0], px[1]);
+            assert_eq!(px[1], px[2]);
+            assert!(px[0] >= prev);
+            prev = px[0];
+        }
+
+        // Spectrum and SoX endpoints
+        assert_eq!(palette_rgba(Palette::Spectrum, 0.0), [0, 0, 0, 255]);
+        assert_eq!(palette_rgba(Palette::Sox, 0.0), [0, 0, 0, 255]);
+        assert_eq!(palette_rgba(Palette::Sox, 1.0), [255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn build_palette_rgba_layout_and_edge_cases() {
+        assert!(build_palette_rgba(Palette::Spectrum, 0, 10).is_empty());
+        assert!(build_palette_rgba(Palette::Spectrum, 10, 0).is_empty());
+
+        let w = 4u32;
+        let h = 16u32;
+        let buf = build_palette_rgba(Palette::Mono, w, h);
+        assert_eq!(buf.len(), (w * h * 4) as usize);
+
+        // Bottom row (row = h - 1) is level 0.0 -> black
+        let bottom_row = ((h - 1) * w * 4) as usize;
+        assert_eq!(&buf[bottom_row..bottom_row + 4], &[0, 0, 0, 255]);
+
+        // Top row (row = 0) is highest level -> brighter than bottom row
+        assert!(buf[0] > buf[bottom_row]);
+
+        // All columns within a row are identical
+        for x in 1..w as usize {
+            assert_eq!(&buf[x * 4..x * 4 + 4], &buf[0..4]);
+        }
+    }
+}

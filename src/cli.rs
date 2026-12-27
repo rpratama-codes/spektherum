@@ -161,3 +161,62 @@ pub fn run_headless_png(
 
     save_png(png, &params)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_parses_flags_and_positional_args() {
+        let v = Cli::try_parse_from(["spek", "--version"]).expect("parse --version");
+        assert!(v.version);
+        assert!(v.file.is_none());
+
+        let short_v = Cli::try_parse_from(["spek", "-V"]).expect("parse -V");
+        assert!(short_v.version);
+
+        let full = Cli::try_parse_from(["spek", "song.flac", "out.png", "1024", "768"])
+            .expect("parse full args");
+        assert!(!full.version);
+        assert_eq!(full.file, Some(PathBuf::from("song.flac")));
+        assert_eq!(full.png, Some(PathBuf::from("out.png")));
+        assert_eq!(full.width, Some(1024));
+        assert_eq!(full.height, Some(768));
+    }
+
+    #[test]
+    fn cli_dimensions_fallback_to_preferences() {
+        let mut prefs = Preferences::default();
+        prefs.window_width = 900;
+        prefs.window_height = 600;
+
+        let explicit = Cli::try_parse_from(["spek", "a.wav", "b.png", "800", "500"]).unwrap();
+        assert_eq!(explicit.dimensions(&prefs), (800, 500));
+
+        let omitted = Cli::try_parse_from(["spek", "a.wav"]).unwrap();
+        assert_eq!(omitted.dimensions(&prefs), (900, 600));
+
+        let zero_dim = Cli::try_parse_from(["spek", "a.wav", "b.png", "0", "500"]).unwrap();
+        assert_eq!(zero_dim.dimensions(&prefs), (900, 600));
+    }
+
+    #[test]
+    fn paths_same_and_png_writability_checks() {
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let dotted = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(".")
+            .join("Cargo.toml");
+        assert!(paths_same(&manifest, &dotted));
+        assert!(!paths_same(
+            Path::new("/tmp/a.png"),
+            Path::new("/tmp/b.png")
+        ));
+
+        let writable =
+            std::env::temp_dir().join(format!("spek_writable_{}.png", std::process::id()));
+        assert!(is_png_writable(&writable));
+
+        let unwritable = Path::new("/nonexistent_dir_spek_test/out.png");
+        assert!(!is_png_writable(unwritable));
+    }
+}

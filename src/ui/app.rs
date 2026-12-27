@@ -623,3 +623,145 @@ fn make_palette_handle(palette: Palette, fft_bits: u32) -> image::Handle {
     let rgba = build_palette_rgba(palette, w, h);
     image::Handle::from_rgba(w, h, rgba)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::audio::{AudioError, AudioInfo};
+
+    fn boot_app() -> SpekApp {
+        let (app, _task) = SpekApp::boot(LaunchConfig {
+            initial_file: None,
+            width: 800,
+            height: 600,
+            preferences: Preferences::default(),
+        });
+        app
+    }
+
+    #[test]
+    fn boot_defaults_and_modal_toggles() {
+        let mut app = boot_app();
+        assert_eq!(app.title(), "Spek - Acoustic Spectrum Analyser");
+        assert_eq!(app.theme(), Theme::Dark);
+        assert_eq!(app.active_modal, ActiveModal::None);
+
+        let _ = app.update(Message::OpenPreferences);
+        assert_eq!(app.active_modal, ActiveModal::Preferences);
+        let _ = app.update(Message::OpenPreferences);
+        assert_eq!(app.active_modal, ActiveModal::None);
+
+        let _ = app.update(Message::OpenAbout);
+        assert_eq!(app.active_modal, ActiveModal::About);
+        let _ = app.update(Message::CloseModal);
+        assert_eq!(app.active_modal, ActiveModal::None);
+    }
+
+    #[test]
+    fn palette_and_db_range_clamping() {
+        let mut app = boot_app();
+        assert_eq!(app.palette, Palette::Spectrum);
+        let _ = app.update(Message::NextPalette);
+        assert_eq!(app.palette, Palette::Sox);
+        let _ = app.update(Message::PrevPalette);
+        assert_eq!(app.palette, Palette::Spectrum);
+
+        // Upper range cannot exceed MAX_RANGE (0)
+        assert_eq!(app.urange, DEFAULT_URANGE);
+        let _ = app.update(Message::IncUpperRange);
+        assert_eq!(app.urange, MAX_RANGE);
+
+        // Decreasing upper range works and stops at lrange + 1
+        app.urange = -10;
+        app.lrange = -11;
+        let _ = app.update(Message::DecUpperRange);
+        assert_eq!(app.urange, -10);
+
+        // Increasing lower range stops at urange - 1
+        let _ = app.update(Message::IncLowerRange);
+        assert_eq!(app.lrange, -11);
+
+        // Lower range cannot drop below MIN_RANGE (-140)
+        app.lrange = MIN_RANGE;
+        let _ = app.update(Message::DecLowerRange);
+        assert_eq!(app.lrange, MIN_RANGE);
+    }
+
+    #[test]
+    fn fft_bits_clamped_to_supported_bounds() {
+        let mut app = boot_app();
+        app.fft_bits = MAX_FFT_BITS;
+        let _ = app.update(Message::IncFftBits);
+        assert_eq!(app.fft_bits, MAX_FFT_BITS);
+
+        app.fft_bits = MIN_FFT_BITS;
+        let _ = app.update(Message::DecFftBits);
+        assert_eq!(app.fft_bits, MIN_FFT_BITS);
+    }
+
+    #[test]
+    fn missing_file_sets_status_notice_and_pipeline_updates_state() {
+        let mut app = boot_app();
+        let _ = app.update(Message::FileSelected(Some(PathBuf::from(
+            "/nonexistent/spek_missing_audio.flac",
+        ))));
+        assert!(
+            app.status_notice
+                .as_deref()
+                .is_some_and(|s| s.contains("File not found"))
+        );
+
+        // Configure active job and verify stale job_id is ignored
+        app.job_id = 5;
+        app.is_loading = true;
+        app.buffer = SpectrogramBuffer::new(4, 3);
+        let meta = PipelineMeta {
+            info: AudioInfo {
+                path: PathBuf::from("/music/demo.flac"),
+                error: AudioError::Ok,
+                audio_stream_index: 0,
+                codec_name: "FLAC".to_string(),
+                bit_rate: 0,
+                sample_rate: 48_000,
+                bits_per_sample: 24,
+                streams: 2,
+                channels: 2,
+                duration: 5.0,
+                time_base_num: 1,
+                time_base_den: 48_000,
+            },
+            stream: 0,
+            channel: 1,
+            fft_size: 2048,
+            window_function: WindowFunction::Hann,
+        };
+
+        let _ = app.update(Message::PipelineUpdate(
+            4,
+            PipelineEvent::Metadata(meta.clone()),
+        ));
+        assert!(app.meta.is_none());
+
+        let _ = app.update(Message::PipelineUpdate(5, PipelineEvent::Metadata(meta)));
+        assert_eq!(app.streams, 2);
+        assert_eq!(app.channels, 2);
+        assert_eq!(app.channel, 1);
+
+        let _ = app.update(Message::PipelineUpdate(
+            5,
+            PipelineEvent::Columns(vec![(0, vec![-120.0, -60.0, 0.0])]),
+        ));
+        assert!(app.buffer.has_data);
+        assert!(app.spec_handle.is_some());
+
+        let _ = app.update(Message::PipelineUpdate(5, PipelineEvent::Finished));
+        assert!(!app.is_loading);
+
+        // Verify display_title respects hide_full_path
+        app.path = Some(PathBuf::from("/music/demo.flac"));
+        assert_eq!(app.title(), "Spek - demo.flac");
+        assert_eq!(app.display_title(), "/music/demo.flac");
+        app.prefs.hide_full_path = true;
+        assert_eq!(app.display_title(), "demo.flac");
+    }
+}

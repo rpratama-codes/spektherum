@@ -94,3 +94,82 @@ impl SpectrogramBuffer {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_and_new_buffer_initialization() {
+        let empty = SpectrogramBuffer::empty();
+        assert_eq!(empty.width, 0);
+        assert_eq!(empty.height, 0);
+        assert!(!empty.has_data);
+        assert!(empty.values.is_empty());
+        assert!(empty.rgba.is_empty());
+
+        let buf = SpectrogramBuffer::new(4, 3);
+        assert_eq!(buf.width, 4);
+        assert_eq!(buf.height, 3);
+        assert!(!buf.has_data);
+        assert_eq!(buf.values.len(), 12);
+        assert!(
+            buf.values
+                .iter()
+                .all(|v| v.is_infinite() && v.is_sign_negative())
+        );
+        assert_eq!(buf.rgba.len(), 48);
+        assert!(
+            buf.rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|&px| px == [0, 0, 0, 255])
+        );
+    }
+
+    #[test]
+    fn set_column_maps_frequency_bottom_to_top_and_ignores_invalid() {
+        let mut buf = SpectrogramBuffer::new(2, 3);
+
+        // Out-of-bounds column and wrong band length are safe no-ops
+        buf.set_column(2, &[0.0, 0.0, 0.0], Palette::Mono, -120, 0);
+        buf.set_column(0, &[0.0, 0.0], Palette::Mono, -120, 0);
+        assert!(!buf.has_data);
+
+        // band 0 (DC) = -120 dB (black -> bottom row=2),
+        // band 1 = -60 dB (mid gray -> middle row=1),
+        // band 2 (Nyquist) = 0 dB (white -> top row=0)
+        buf.set_column(1, &[-120.0, -60.0, 0.0], Palette::Mono, -120, 0);
+        assert!(buf.has_data);
+
+        let px = |row: usize, col: usize| -> [u8; 4] {
+            let idx = (row * buf.width + col) * 4;
+            buf.rgba[idx..idx + 4].try_into().unwrap()
+        };
+
+        assert_eq!(px(0, 1), [255, 255, 255, 255]);
+        assert_eq!(px(1, 1), [128, 128, 128, 255]);
+        assert_eq!(px(2, 1), [0, 0, 0, 255]);
+        // Unpopulated column 0 stays black
+        assert_eq!(px(0, 0), [0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn recolor_updates_pixels_from_cached_values_and_preserves_unpopulated() {
+        let mut buf = SpectrogramBuffer::new(2, 2);
+        buf.set_column(0, &[-60.0, -30.0], Palette::Spectrum, -120, 0);
+
+        // Recolor with Mono and tighter dB range [-60, -30] -> band 0 = 0.0 (black), band 1 = 1.0 (white)
+        buf.recolor(Palette::Mono, -60, -30);
+
+        let top_col0 = &buf.rgba[0..4];
+        let bot_col0 = &buf.rgba[(buf.width * 4)..(buf.width * 4 + 4)];
+        let top_col1 = &buf.rgba[4..8];
+
+        assert_eq!(top_col0, &[255, 255, 255, 255]);
+        assert_eq!(bot_col0, &[0, 0, 0, 255]);
+        // Unpopulated -inf column stays black
+        assert_eq!(top_col1, &[0, 0, 0, 255]);
+    }
+}

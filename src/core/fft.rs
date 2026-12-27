@@ -90,6 +90,23 @@ mod tests {
     const FFT_BITS_MAX: u32 = 15;
 
     #[test]
+    fn test_bits_to_bands_and_nyquist() {
+        assert_eq!(bits_to_bands(8), 129);
+        assert_eq!(bits_to_bands(11), 1025);
+        assert_eq!(bits_to_bands(14), 8193);
+
+        // Alternating +1 / -1 puts all energy at the Nyquist bin (0.0 dB)
+        let mut plan = FftPlan::new(8);
+        for (i, slot) in plan.input_mut().iter_mut().enumerate() {
+            *slot = if i % 2 == 0 { 1.0 } else { -1.0 };
+        }
+        plan.execute();
+        let nyq = plan.output_size() - 1;
+        assert!((plan.output()[nyq] - 0.0).abs() < 1e-5);
+        assert!(plan.output()[..nyq].iter().all(|&v| v <= -1e12));
+    }
+
+    #[test]
     fn test_fft_const() {
         for nbits in FFT_BITS_MIN..=FFT_BITS_MAX {
             let mut plan = FftPlan::new(nbits);

@@ -52,8 +52,9 @@ impl WindowFunction {
             WindowFunction::Hann => 0.5 * (1.0 - coss[i]),
             WindowFunction::Hamming => 0.53836 - 0.46164 * coss[i],
             WindowFunction::BlackmanHarris => {
-                0.35875 - 0.48829 * coss[i] + 0.14128 * coss[(2 * i) % n]
-                    - 0.01168 * coss[(3 * i) % n]
+                let period = (n - 1).max(1);
+                0.35875 - 0.48829 * coss[i] + 0.14128 * coss[(2 * i) % period]
+                    - 0.01168 * coss[(3 * i) % period]
             }
         }
     }
@@ -289,5 +290,134 @@ where
 
     if !cancel.load(Ordering::Relaxed) {
         on_event(PipelineEvent::Finished);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::audio::AudioError;
+
+    fn sample_audio_info() -> AudioInfo {
+        AudioInfo {
+            path: PathBuf::from("track.flac"),
+            error: AudioError::Ok,
+            audio_stream_index: 0,
+            codec_name: "FLAC".to_string(),
+            bit_rate: 0,
+            sample_rate: 48_000,
+            bits_per_sample: 24,
+            streams: 1,
+            channels: 2,
+            duration: 10.0,
+            time_base_num: 1,
+            time_base_den: 48_000,
+        }
+    }
+
+    #[test]
+    fn window_function_cycling_and_symmetry() {
+        let all = [
+            WindowFunction::Hann,
+            WindowFunction::Hamming,
+            WindowFunction::BlackmanHarris,
+        ];
+        for wf in all {
+            assert_eq!(wf.next().prev(), wf);
+            assert_eq!(wf.prev().next(), wf);
+            assert!(!wf.name().is_empty());
+
+            let n = 64usize;
+            let cf = 2.0 * PI / (n as f32 - 1.0);
+            let coss: Vec<f32> = (0..n).map(|i| (cf * i as f32).cos()).collect();
+            let coeffs: Vec<f32> = (0..n).map(|i| wf.coeff(i, &coss, n)).collect();
+
+            // Endpoints are small, center approaches 1.0
+            assert!(coeffs[0] < 0.1, "{wf:?} start coeff {}", coeffs[0]);
+            assert!(
+                coeffs[n / 2] > 0.99,
+                "{wf:?} center coeff {}",
+                coeffs[n / 2]
+            );
+            // Symmetry
+            for i in 0..n / 2 {
+                assert!(
+                    (coeffs[i] - coeffs[n - 1 - i]).abs() < 1e-4,
+                    "{wf:?} asymmetry at {i}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn format_description_variants() {
+        let info = sample_audio_info();
+        assert_eq!(
+            format_description(&info, 0, 0, 2048, WindowFunction::Hann, false),
+            "FLAC, 48000 Hz, 24 bits, channel 1 / 2"
+        );
+        assert_eq!(
+            format_description(&info, 0, 1, 2048, WindowFunction::Hamming, true),
+            "FLAC, 48000 Hz, 24 bits, channel 2 / 2, W:2048, F:Hamming"
+        );
+
+        // 1-bit DSD-like audio uses singular "1 bit"
+        let mut one_bit = info.clone();
+        one_bit.bits_per_sample = 1;
+        assert!(
+            format_description(&one_bit, 0, 0, 2048, WindowFunction::Hann, false)
+                .contains("1 bit,")
+        );
+
+        // Lossy bitrate formatting and multi-stream prefix
+        let mut mp3 = info.clone();
+        mp3.codec_name = "MP3".to_string();
+        mp3.bits_per_sample = 0;
+        mp3.bit_rate = 159_649;
+        mp3.streams = 3;
+        assert_eq!(
+            format_description(&mp3, 1, 0, 2048, WindowFunction::Hann, false),
+            "Stream 2 / 3: MP3, 160 kbps, 48000 Hz, channel 1 / 2"
+        );
+
+        // Error without metadata returns bare error message
+        let mut missing = info;
+        missing.codec_name.clear();
+        missing.sample_rate = 0;
+        missing.bits_per_sample = 0;
+        missing.channels = 0;
+        missing.error = AudioError::CannotOpenFile;
+        assert_eq!(
+            format_description(&missing, 0, 0, 2048, WindowFunction::Hann, true),
+            "Cannot open input file"
+        );
+    }
+
+    #[test]
+    fn run_pipeline_missing_file_and_cancellation() {
+        let config = PipelineConfig {
+            path: PathBuf::from("/nonexistent/spek_pipeline_missing.flac"),
+            stream: 0,
+            channel: 0,
+            window_function: WindowFunction::Hann,
+            fft_bits: DEFAULT_FFT_BITS,
+            samples: 100,
+        };
+
+        // Pre-canceled pipeline emits zero events
+        let canceled = Arc::new(AtomicBool::new(true));
+        let mut events = Vec::new();
+        run_pipeline(&config, &canceled, |ev| events.push(ev));
+        assert!(events.is_empty());
+
+        // Missing file emits Metadata(CannotOpenFile) then Finished with no Columns
+        let active = Arc::new(AtomicBool::new(false));
+        run_pipeline(&config, &active, |ev| events.push(ev));
+        assert_eq!(events.len(), 2);
+        assert!(matches!(
+            &events[0],
+            PipelineEvent::Metadata(m) if m.info.error == AudioError::CannotOpenFile
+        ));
+        assert!(matches!(&events[1], PipelineEvent::Finished));
     }
 }

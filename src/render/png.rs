@@ -365,3 +365,90 @@ pub fn save_png(path: &Path, params: &RenderParams<'_>) -> Result<(), String> {
     img.save(path)
         .map_err(|e| format!("Failed to save PNG {}: {e}", path.display()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn render_to_image_draws_border_spectrogram_and_palette() {
+        let mut buf = SpectrogramBuffer::new(32, 16);
+        for col in 0..32 {
+            buf.set_column(col, &[-20.0; 16], Palette::Mono, -120, 0);
+        }
+
+        let params = RenderParams {
+            width: 320,
+            height: 240,
+            buffer: &buf,
+            palette: Palette::Mono,
+            urange: 0,
+            lrange: -120,
+            duration: 10.0,
+            sample_rate: 48_000,
+            title: "test.flac",
+            description: "FLAC, 48000 Hz, 16 bits",
+        };
+
+        let img = render_to_image(&params);
+        assert_eq!(img.width(), 320);
+        assert_eq!(img.height(), 240);
+
+        // White border corners around spectrogram area
+        let white = Rgba([255, 255, 255, 255]);
+        assert_eq!(*img.get_pixel(LPAD as u32, TPAD as u32), white);
+        assert_eq!(
+            *img.get_pixel(320 - RPAD as u32 - 1, 240 - BPAD as u32 - 1),
+            white
+        );
+
+        // Interior of spectrogram is non-black because buffer has -20 dB data
+        let center_px = img.get_pixel(LPAD as u32 + 20, TPAD as u32 + 20);
+        assert!(center_px[0] > 150);
+
+        // Top of Mono palette bar is bright
+        let pal_x = 320 - RPAD as u32 + GAP as u32 + 2;
+        let pal_top = img.get_pixel(pal_x, TPAD as u32);
+        assert!(pal_top[0] > 200);
+    }
+
+    #[test]
+    fn render_to_image_handles_tiny_and_zero_dimensions() {
+        let buf = SpectrogramBuffer::empty();
+        for (w, h, exp_w, exp_h) in [(0, 0, 1, 1), (40, 30, 40, 30)] {
+            let params = RenderParams {
+                width: w,
+                height: h,
+                buffer: &buf,
+                palette: Palette::Spectrum,
+                urange: 0,
+                lrange: -120,
+                duration: 0.0,
+                sample_rate: 0,
+                title: "",
+                description: "",
+            };
+            let img = render_to_image(&params);
+            assert_eq!((img.width(), img.height()), (exp_w, exp_h));
+        }
+    }
+
+    #[test]
+    fn trim_text_truncates_start_and_end_when_font_available() {
+        let Some(font) = load_system_font(false) else {
+            return;
+        };
+        let scale = PxScale::from(12.0);
+        assert_eq!(trim_text(&font, scale, "short", 500.0, true), "short");
+        assert_eq!(trim_text(&font, scale, "short", 0.0, true), "");
+
+        let long = "/very/long/path/to/some/audio/file/name/spectrogram.flac";
+        let end_trimmed = trim_text(&font, scale, long, 120.0, true);
+        assert!(end_trimmed.ends_with("..."));
+        assert!(measure_text(&font, scale, &end_trimmed).0 <= 120.0);
+
+        let start_trimmed = trim_text(&font, scale, long, 120.0, false);
+        assert!(start_trimmed.starts_with("..."));
+        assert!(measure_text(&font, scale, &start_trimmed).0 <= 120.0);
+    }
+}

@@ -415,3 +415,86 @@ impl Drop for AudioDecoder {
         let _ = self.child.wait();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audio_error_ok_and_messages() {
+        assert!(AudioError::Ok.is_ok());
+        assert!(AudioError::Ok.message().is_empty());
+
+        let errors = [
+            AudioError::CannotOpenFile,
+            AudioError::NoStreams,
+            AudioError::NoAudio,
+            AudioError::NoDecoder,
+            AudioError::NoDuration,
+            AudioError::NoChannels,
+            AudioError::CannotOpenDecoder,
+        ];
+        for err in errors {
+            assert!(!err.is_ok());
+            assert!(!err.message().is_empty());
+        }
+    }
+
+    #[test]
+    fn parse_time_base_valid_and_fallbacks() {
+        assert_eq!(parse_time_base(Some("1/48000"), 44100), (1, 48000));
+        assert_eq!(parse_time_base(Some("1001/30000"), 44100), (1001, 30000));
+        assert_eq!(parse_time_base(Some("0/48000"), 44100), (1, 44100));
+        assert_eq!(parse_time_base(Some("1/0"), 44100), (1, 44100));
+        assert_eq!(parse_time_base(Some("-1/48000"), 44100), (1, 44100));
+        assert_eq!(parse_time_base(Some("invalid"), 44100), (1, 44100));
+        assert_eq!(parse_time_base(None, 44100), (1, 44100));
+        assert_eq!(parse_time_base(None, 0), (1, 1));
+    }
+
+    #[test]
+    fn interval_spec_exact_and_fractional_pacing() {
+        let mut info = AudioInfo::with_error(PathBuf::from("test.flac"), AudioError::Ok);
+        info.sample_rate = 48_000;
+        info.duration = 10.0;
+        info.time_base_num = 1;
+        info.time_base_den = 48_000;
+
+        let exact = IntervalSpec::from_info(&info, 480);
+        assert_eq!(exact.frames_per_interval, 1000);
+        assert_eq!(exact.error_per_interval, 0);
+        assert_eq!(exact.error_base, 480 * 48_000);
+
+        let frac = IntervalSpec::from_info(&info, 700);
+        assert_eq!(frac.frames_per_interval, 480_000 / 700);
+        assert!(frac.error_per_interval > 0);
+        assert!(frac.error_per_interval < frac.error_base);
+
+        // Zero samples clamps safely to 1
+        let clamped = IntervalSpec::from_info(&info, 0);
+        assert_eq!(clamped.frames_per_interval, 480_000);
+
+        // Non-positive time_base_den returns safe defaults
+        info.time_base_den = 0;
+        let zero_den = IntervalSpec::from_info(&info, 100);
+        assert_eq!(zero_den.frames_per_interval, 0);
+        assert_eq!(zero_den.error_base, 1);
+    }
+
+    #[test]
+    fn probe_nonexistent_and_decoder_validation() {
+        let info = probe_audio(Path::new("/nonexistent/spek_missing_file.flac"), 0);
+        assert_eq!(info.error, AudioError::CannotOpenFile);
+        assert!(matches!(
+            AudioDecoder::open(&info, 0),
+            Err(AudioError::CannotOpenFile)
+        ));
+
+        let mut ok_info = AudioInfo::with_error(PathBuf::from("dummy.wav"), AudioError::Ok);
+        ok_info.channels = 2;
+        assert!(matches!(
+            AudioDecoder::open(&ok_info, 2),
+            Err(AudioError::NoChannels)
+        ));
+    }
+}
