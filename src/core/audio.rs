@@ -1,6 +1,9 @@
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Deserialize;
 
@@ -35,6 +38,30 @@ impl AudioError {
     }
 }
 
+/// A single metadata tag extracted from `ffprobe` (preserving both raw key and display label).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProbeTag {
+    pub key: String,
+    pub label: String,
+    pub value: String,
+}
+
+/// Detailed container, stream, and tag metadata extracted from `ffprobe`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProbeMetadata {
+    pub format_name: String,
+    pub format_long_name: String,
+    pub file_size: u64,
+    pub format_bit_rate: i64,
+    pub total_streams: usize,
+    pub codec_short_name: String,
+    pub profile: String,
+    pub sample_fmt: String,
+    pub channel_layout: String,
+    pub stream_bit_rate: i64,
+    pub tags: Vec<ProbeTag>,
+}
+
 #[derive(Debug, Clone)]
 pub struct AudioInfo {
     pub path: PathBuf,
@@ -49,6 +76,7 @@ pub struct AudioInfo {
     pub duration: f64,
     pub time_base_num: i64,
     pub time_base_den: i64,
+    pub probe: ProbeMetadata,
 }
 
 impl AudioInfo {
@@ -66,6 +94,7 @@ impl AudioInfo {
             duration: 0.0,
             time_base_num: 1,
             time_base_den: 1,
+            probe: ProbeMetadata::default(),
         }
     }
 }
@@ -80,7 +109,14 @@ struct ProbeOutput {
 
 #[derive(Debug, Deserialize)]
 struct ProbeFormat {
+    format_name: Option<String>,
+    format_long_name: Option<String>,
     duration: Option<String>,
+    size: Option<String>,
+    bit_rate: Option<String>,
+    nb_streams: Option<usize>,
+    #[serde(default)]
+    tags: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -88,13 +124,249 @@ struct ProbeStream {
     codec_type: Option<String>,
     codec_name: Option<String>,
     codec_long_name: Option<String>,
+    profile: Option<String>,
+    sample_fmt: Option<String>,
     sample_rate: Option<String>,
     channels: Option<usize>,
+    channel_layout: Option<String>,
     bits_per_sample: Option<u32>,
     bits_per_raw_sample: Option<String>,
     bit_rate: Option<String>,
     duration: Option<String>,
     time_base: Option<String>,
+    #[serde(default)]
+    tags: BTreeMap<String, serde_json::Value>,
+}
+
+fn json_value_to_string(v: &serde_json::Value) -> Option<String> {
+    let raw = match v {
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Number(n) => n.to_string(),
+        serde_json::Value::Bool(b) => b.to_string(),
+        _ => return None,
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+fn format_tag_label(key: &str) -> String {
+    let normalized = key.trim().replace('_', " ");
+    let lower = normalized.to_ascii_lowercase();
+    match lower.as_str() {
+        "album artist" | "albumartist" => return "Album Artist".to_string(),
+        "isrc" => return "ISRC".to_string(),
+        "bpm" => return "BPM".to_string(),
+        _ => {}
+    }
+
+    let is_uniform_case = normalized
+        .chars()
+        .all(|c| !c.is_ascii_alphabetic() || c.is_ascii_lowercase())
+        || normalized
+            .chars()
+            .all(|c| !c.is_ascii_alphabetic() || c.is_ascii_uppercase());
+
+    if !is_uniform_case {
+        return normalized;
+    }
+
+    normalized
+        .split_whitespace()
+        .map(|word| {
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(first) => {
+                    format!(
+                        "{}{}",
+                        first.to_uppercase(),
+                        chars.as_str().to_ascii_lowercase()
+                    )
+                }
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn merge_probe_tags(
+    format_tags: Option<&BTreeMap<String, serde_json::Value>>,
+    stream_tags: &BTreeMap<String, serde_json::Value>,
+) -> Vec<ProbeTag> {
+    const PRIORITY_KEYS: &[&str] = &[
+        "title",
+        "artist",
+        "album",
+        "album_artist",
+        "albumartist",
+        "date",
+        "year",
+        "track",
+        "disc",
+        "genre",
+        "composer",
+        "performer",
+        "publisher",
+        "encoder",
+        "comment",
+    ];
+
+    let mut seen = HashSet::new();
+    let mut entries: Vec<(String, ProbeTag)> = Vec::new();
+
+    for source in [format_tags, Some(stream_tags)].into_iter().flatten() {
+        for (k, v) in source {
+            let Some(val) = json_value_to_string(v) else {
+                continue;
+            };
+            let trimmed_key = k.trim();
+            let lower = trimmed_key.to_ascii_lowercase();
+            if lower.is_empty() || !seen.insert(lower.clone()) {
+                continue;
+            }
+            entries.push((
+                lower,
+                ProbeTag {
+                    key: trimmed_key.to_string(),
+                    label: format_tag_label(trimmed_key),
+                    value: val,
+                },
+            ));
+        }
+    }
+
+    entries.sort_by(|a, b| {
+        let pa = PRIORITY_KEYS
+            .iter()
+            .position(|&p| p == a.0)
+            .unwrap_or(usize::MAX);
+        let pb = PRIORITY_KEYS
+            .iter()
+            .position(|&p| p == b.0)
+            .unwrap_or(usize::MAX);
+        pa.cmp(&pb).then_with(|| a.0.cmp(&b.0))
+    });
+
+    entries.into_iter().map(|(_, tag)| tag).collect()
+}
+
+/// Normalizes a user-edited metadata key for `ffmpeg -metadata key=value`.
+/// Returns `None` if the key is empty or contains invalid characters.
+pub fn normalize_metadata_key(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('=')
+        || trimmed.contains('\0')
+        || trimmed.contains('\n')
+        || trimmed.contains('\r')
+    {
+        return None;
+    }
+    let normalized = trimmed.split_whitespace().collect::<Vec<_>>().join("_");
+    if normalized.is_empty() {
+        None
+    } else {
+        Some(normalized)
+    }
+}
+
+static META_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Losslessly writes metadata `tags` to `path` via `ffmpeg` stream copy (`-c copy`)
+/// using an atomic temporary file replacement in the same directory.
+pub fn write_audio_metadata(path: &Path, tags: &[(String, String)]) -> Result<(), String> {
+    if !path.is_file() {
+        return Err(format!("File not found: {}", path.display()));
+    }
+
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| !e.is_empty())
+        .ok_or_else(|| "Cannot save metadata: file has no extension".to_string())?;
+
+    let seq = META_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = parent.join(format!(
+        ".spektherum_meta_tmp_{}_{}.{ext}",
+        std::process::id(),
+        seq
+    ));
+
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-v", "error", "-nostdin", "-y", "-i"])
+        .arg(path)
+        .args([
+            "-map",
+            "0",
+            "-c",
+            "copy",
+            "-map_metadata",
+            "-1",
+            "-map_metadata:s:a",
+            "-1",
+        ]);
+
+    if ext.eq_ignore_ascii_case("mp3") {
+        cmd.args(["-id3v2_version", "3"]);
+    }
+
+    for (raw_key, raw_val) in tags {
+        let Some(key) = normalize_metadata_key(raw_key) else {
+            continue;
+        };
+        let val = raw_val.trim();
+        if val.is_empty() {
+            continue;
+        }
+        cmd.arg("-metadata").arg(format!("{key}={val}"));
+    }
+
+    let output = cmd
+        .arg(&tmp_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("Failed to invoke ffmpeg: {e}"))?;
+
+    if !output.status.success() {
+        let _ = fs::remove_file(&tmp_path);
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let detail = if stderr.is_empty() {
+            format!("ffmpeg exited with {}", output.status)
+        } else {
+            stderr
+        };
+        return Err(detail);
+    }
+
+    let tmp_meta = fs::metadata(&tmp_path).map_err(|e| {
+        let _ = fs::remove_file(&tmp_path);
+        format!("Failed to inspect output file: {e}")
+    })?;
+    if tmp_meta.len() == 0 {
+        let _ = fs::remove_file(&tmp_path);
+        return Err("ffmpeg produced an empty output file".to_string());
+    }
+
+    if let Ok(orig_meta) = fs::metadata(path) {
+        let _ = fs::set_permissions(&tmp_path, orig_meta.permissions());
+    }
+
+    if let Err(e) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("Failed to replace file: {e}"));
+    }
+
+    Ok(())
 }
 
 fn parse_time_base(tb: Option<&str>, fallback_den: u32) -> (i64, i64) {
@@ -179,11 +451,12 @@ pub fn probe_audio(path: &Path, stream: usize) -> AudioInfo {
         .and_then(|v| v.parse::<u32>().ok())
         .unwrap_or(0);
 
-    let mut bit_rate = s
+    let raw_stream_bit_rate = s
         .bit_rate
         .as_deref()
         .and_then(|v| v.parse::<i64>().ok())
         .unwrap_or(0);
+    let mut bit_rate = raw_stream_bit_rate;
 
     let mut bits_per_sample = s
         .bits_per_raw_sample
@@ -231,6 +504,42 @@ pub fn probe_audio(path: &Path, stream: usize) -> AudioInfo {
 
     let (time_base_num, time_base_den) = parse_time_base(s.time_base.as_deref(), sample_rate);
 
+    let fmt = parsed.format.as_ref();
+    let file_size = fmt
+        .and_then(|f| f.size.as_deref())
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or_else(|| std::fs::metadata(path).map(|m| m.len()).unwrap_or(0));
+    let format_bit_rate = fmt
+        .and_then(|f| f.bit_rate.as_deref())
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(0);
+    let total_streams = fmt
+        .and_then(|f| f.nb_streams)
+        .unwrap_or(parsed.streams.len());
+    let profile = s
+        .profile
+        .as_deref()
+        .filter(|p| !p.is_empty() && !p.eq_ignore_ascii_case("unknown"))
+        .unwrap_or("")
+        .to_string();
+    let tags = merge_probe_tags(fmt.map(|f| &f.tags), &s.tags);
+
+    let probe = ProbeMetadata {
+        format_name: fmt.and_then(|f| f.format_name.clone()).unwrap_or_default(),
+        format_long_name: fmt
+            .and_then(|f| f.format_long_name.clone())
+            .unwrap_or_default(),
+        file_size,
+        format_bit_rate,
+        total_streams,
+        codec_short_name: short_codec.to_string(),
+        profile,
+        sample_fmt: s.sample_fmt.clone().unwrap_or_default(),
+        channel_layout: s.channel_layout.clone().unwrap_or_default(),
+        stream_bit_rate: raw_stream_bit_rate,
+        tags,
+    };
+
     AudioInfo {
         path: path.to_path_buf(),
         error,
@@ -244,6 +553,7 @@ pub fn probe_audio(path: &Path, stream: usize) -> AudioInfo {
         duration,
         time_base_num,
         time_base_den,
+        probe,
     }
 }
 
@@ -496,5 +806,78 @@ mod tests {
             AudioDecoder::open(&ok_info, 2),
             Err(AudioError::NoChannels)
         ));
+    }
+
+    #[test]
+    fn merge_probe_tags_orders_and_deduplicates() {
+        let mut fmt_tags = BTreeMap::new();
+        fmt_tags.insert("ARTIST".to_string(), serde_json::json!("The Band"));
+        fmt_tags.insert("title".to_string(), serde_json::json!(" Track One "));
+        fmt_tags.insert("album_artist".to_string(), serde_json::json!("Various"));
+        fmt_tags.insert("empty".to_string(), serde_json::json!("   "));
+        fmt_tags.insert("custom_z".to_string(), serde_json::json!(42));
+
+        let mut stream_tags = BTreeMap::new();
+        stream_tags.insert("artist".to_string(), serde_json::json!("Duplicate"));
+        stream_tags.insert("encoder".to_string(), serde_json::json!("LAME3.99r"));
+        stream_tags.insert("ReplayGain".to_string(), serde_json::json!("-6.5 dB"));
+
+        let merged = merge_probe_tags(Some(&fmt_tags), &stream_tags);
+        assert_eq!(
+            merged,
+            vec![
+                ProbeTag {
+                    key: "title".to_string(),
+                    label: "Title".to_string(),
+                    value: "Track One".to_string(),
+                },
+                ProbeTag {
+                    key: "ARTIST".to_string(),
+                    label: "Artist".to_string(),
+                    value: "The Band".to_string(),
+                },
+                ProbeTag {
+                    key: "album_artist".to_string(),
+                    label: "Album Artist".to_string(),
+                    value: "Various".to_string(),
+                },
+                ProbeTag {
+                    key: "encoder".to_string(),
+                    label: "Encoder".to_string(),
+                    value: "LAME3.99r".to_string(),
+                },
+                ProbeTag {
+                    key: "custom_z".to_string(),
+                    label: "Custom Z".to_string(),
+                    value: "42".to_string(),
+                },
+                ProbeTag {
+                    key: "ReplayGain".to_string(),
+                    label: "ReplayGain".to_string(),
+                    value: "-6.5 dB".to_string(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn normalize_metadata_key_cleans_and_validates() {
+        assert_eq!(normalize_metadata_key("title"), Some("title".to_string()));
+        assert_eq!(
+            normalize_metadata_key("  Album   Artist "),
+            Some("Album_Artist".to_string())
+        );
+        assert_eq!(normalize_metadata_key("   "), None);
+        assert_eq!(normalize_metadata_key("bad=key"), None);
+        assert_eq!(normalize_metadata_key("bad\nkey"), None);
+    }
+
+    #[test]
+    fn write_audio_metadata_rejects_missing_file() {
+        let res = write_audio_metadata(
+            Path::new("/nonexistent/spektherum_meta_missing.flac"),
+            &[("title".to_string(), "Test".to_string())],
+        );
+        assert!(res.is_err());
     }
 }

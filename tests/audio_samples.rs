@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use spektherum::core::audio::{AudioDecoder, AudioError, probe_audio};
+use spektherum::core::audio::{AudioDecoder, AudioError, probe_audio, write_audio_metadata};
 
 struct Expected {
     error: AudioError,
@@ -374,5 +374,87 @@ fn probe_and_decode_audio_samples() {
                 "unexpected non-silent power for {name}: {avg_power}"
             );
         }
+    }
+}
+
+#[test]
+fn probe_extracts_ffprobe_container_stream_and_tag_metadata() {
+    let samples_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/samples");
+
+    let flac = probe_audio(&samples_dir.join("2ch-48000Hz-16bps.flac"), 0);
+    assert!(flac.error.is_ok());
+    assert_eq!(flac.probe.format_name, "flac");
+    assert_eq!(flac.probe.codec_short_name, "flac");
+    assert_eq!(flac.probe.sample_fmt, "s16");
+    assert_eq!(flac.probe.channel_layout, "stereo");
+    assert!(flac.probe.file_size > 0);
+    assert!(flac.probe.format_bit_rate > 0);
+    assert_eq!(flac.probe.total_streams, 1);
+
+    let mp3 = probe_audio(&samples_dir.join("2ch-44100Hz-320cbr.mp3"), 0);
+    assert!(mp3.error.is_ok());
+    assert_eq!(mp3.probe.format_name, "mp3");
+    assert_eq!(mp3.probe.codec_short_name, "mp3");
+    assert_eq!(mp3.probe.channel_layout, "stereo");
+    assert!(mp3.probe.file_size > 0);
+    assert!(
+        mp3.probe
+            .tags
+            .iter()
+            .any(|t| t.label == "Encoder" && t.value.contains("LAME")),
+        "expected LAME encoder tag from ffprobe, got {:?}",
+        mp3.probe.tags
+    );
+}
+
+#[test]
+fn write_audio_metadata_roundtrips_flac_and_mp3_losslessly() {
+    let samples_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/samples");
+    let pid = std::process::id();
+
+    for sample in ["2ch-48000Hz-16bps.flac", "2ch-44100Hz-320cbr.mp3"] {
+        let ext = Path::new(sample).extension().unwrap().to_str().unwrap();
+        let tmp = std::env::temp_dir().join(format!("spektherum_meta_rt_{pid}.{ext}"));
+        std::fs::copy(samples_dir.join(sample), &tmp).expect("copy fixture");
+
+        let tags = vec![
+            ("title".to_string(), "Edited Song".to_string()),
+            ("artist".to_string(), "Spektherum Band".to_string()),
+            ("album".to_string(), "Test Album".to_string()),
+            ("date".to_string(), "2026".to_string()),
+        ];
+
+        write_audio_metadata(&tmp, &tags).expect("write metadata");
+        let probed = probe_audio(&tmp, 0);
+        let _ = std::fs::remove_file(&tmp);
+
+        assert!(probed.error.is_ok(), "reprobe failed for {sample}");
+        assert!(
+            probed
+                .probe
+                .tags
+                .iter()
+                .any(|t| t.key.eq_ignore_ascii_case("title") && t.value == "Edited Song"),
+            "missing edited title in {sample}: {:?}",
+            probed.probe.tags
+        );
+        assert!(
+            probed
+                .probe
+                .tags
+                .iter()
+                .any(|t| t.key.eq_ignore_ascii_case("artist") && t.value == "Spektherum Band"),
+            "missing edited artist in {sample}: {:?}",
+            probed.probe.tags
+        );
+        assert!(
+            probed
+                .probe
+                .tags
+                .iter()
+                .any(|t| t.key.eq_ignore_ascii_case("album") && t.value == "Test Album"),
+            "missing edited album in {sample}: {:?}",
+            probed.probe.tags
+        );
     }
 }

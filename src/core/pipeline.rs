@@ -143,7 +143,7 @@ pub fn format_description(
 
 #[derive(Debug, Clone)]
 pub enum PipelineEvent {
-    Metadata(PipelineMeta),
+    Metadata(Box<PipelineMeta>),
     Columns(Vec<(usize, Vec<f32>)>),
     Finished,
 }
@@ -177,7 +177,7 @@ where
         return;
     }
 
-    on_event(PipelineEvent::Metadata(meta));
+    on_event(PipelineEvent::Metadata(Box::new(meta)));
 
     if !info.error.is_ok() || config.samples == 0 {
         on_event(PipelineEvent::Finished);
@@ -296,7 +296,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::audio::AudioError;
+    use crate::core::audio::{AudioError, ProbeMetadata};
 
     fn sample_audio_info() -> AudioInfo {
         AudioInfo {
@@ -312,6 +312,7 @@ mod tests {
             duration: 10.0,
             time_base_num: 1,
             time_base_den: 48_000,
+            probe: ProbeMetadata::default(),
         }
     }
 
