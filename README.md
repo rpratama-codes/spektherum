@@ -8,23 +8,18 @@ It is a Rust rewrite inspired by [Spek-X](https://github.com/MikeWang000000/spek
 
 ## Features
 
-- Real-time streaming acoustic spectrogram rendering in Iced (`wgpu` / `tiny-skia`, Wayland & X11)
-- Menubar (`File`, `View`, `Analysis`, `Help`) with a resizable bottom **`ffprobe` File Information** panel (draggable splitter, double-click to reset)
-- Inline **metadata tag editing** with lossless `ffmpeg -c copy` saving (`Ctrl+Shift+S`) and an irreversible-save confirmation dialog
-- Native multi-window popup dialogs (`Preferences`, `Save Spectrogram`, `About`, `Save Metadata Warning`) with their own OS title bars
-- Automatic **OS desktop theme font** detection (GNOME, GTK, KDE, fontconfig) with semantic typography across the GUI and exported spectrogram images
-- Broad audio codec support via `ffmpeg` / `ffprobe` (FLAC, WAV, MP3, AAC, ALAC, Ogg Vorbis, Opus, APE, WavPack, DTS, AC3, Musepack, WMA, etc.)
-- Exact real-to-complex FFT power spectrum (`realfft`) with Hann, Hamming, and Blackman-Harris window functions
-- Spectrum, SoX, and Mono color palettes with instant recoloring on palette or dB range adjustments
-- Interactive hover crosshair showing time and frequency coordinates in tabular monospace
-- Native Wayland (`wl_data_device`) and X11/XWayland drag-and-drop audio loading, plus double-clicking the empty spectrogram canvas to open a file (disabled once audio is loaded)
-- Right-click context menus across the application, with per-field Undo/Redo (`Ctrl+Z` / `Ctrl+Y`) and `Ctrl+V`-equivalent Paste in editable fields
-- **Save Spectrogram** popup (`Ctrl+S`, enabled whenever a spectrogram is available) supporting **PNG, JPEG, WebP, and BMP**, a **Resolution dropdown** (`Canvas`, `HD`, `Full HD`, `QHD`, `4K UHD`, `Custom`), configurable default folder (falling back to `~/Documents`) and filename templates, plus headless CLI PNG export (`spektherum FILE PNG [WIDTH HEIGHT]`)
-- Preferences persisted in `~/.config/spektherum/preferences` (compatible with Spek INI format)
+- **Real-time acoustic spectrogram**: Streams audio spectrograms with Spectrum, SoX, and Mono color palettes, adjustable dBFS dynamic range, audio channel/stream switching, FFT window sizing, and Hann, Hamming, and Blackman-Harris window functions
+- **Interactive inspection**: Hover crosshair showing live time and frequency coordinates
+- **Broad audio format support**: Inspect FLAC, WAV, MP3, AAC, ALAC, Ogg Vorbis, Opus, APE, WavPack, DTS, AC3, Musepack, WMA, and other formats
+- **File information & inline metadata editor**: Resizable bottom panel showing detailed audio stream and container properties, with inline lossless metadata tag editing and a confirmation warning before saving (`Ctrl+Shift+S`)
+- **Spectrogram image export**: Save spectrograms as PNG, JPEG, WebP, or BMP with selectable resolution presets (`Canvas`, `HD`, `Full HD`, `QHD`, `4K UHD`, or `Custom`), configurable default save folder and filename templates in Preferences, plus headless CLI PNG export (`spektherum FILE PNG [WIDTH HEIGHT]`)
+- **Desktop workflow**: Drag-and-drop audio files on Wayland and X11, double-click the empty canvas to open a file, right-click text context menus with Undo/Redo, and dedicated popup windows for dialogs
+- **Native appearance & preferences**: Automatically uses your current OS desktop theme font across the UI and exported images, with preferences saved in `~/.config/spektherum/preferences` (Spek INI compatible)
+- **Technical stack**: Written in Rust using the Iced GUI framework (`wgpu` / `tiny-skia`), `realfft` for exact real-to-complex FFT power spectra, and `ffmpeg` / `ffprobe` for audio decoding and lossless metadata writing
 
-## Suggested Features
+## Next Milestone
 
-The following ideas are proposed for future releases:
+Planned features for upcoming releases:
 
 ### Metadata-Based Audio File Renamer & Organizer
 
