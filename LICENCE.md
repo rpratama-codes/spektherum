@@ -1,84 +1,68 @@
-# Spek Licence
+# Spek-X (Rust + Iced) License
 
-Spek is licenced under the GNU GPLv3, full licence text can be found under
-lic/GPL or on the [GNU website](https://www.gnu.org/licenses/gpl-3.0.html).
+Spek-X (Rust + Iced) is licensed under the **GNU General Public License v3.0 (`GPL-3.0-only`)**.
+The full license text is available in [lic/GPL](lic/GPL) or on the
+[GNU website](https://www.gnu.org/licenses/gpl-3.0.html).
 
-## Authors
+```text
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, version 3 only.
 
-Maintainer:
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU General Public License for more details.
+```
 
-* Alexander Kojevnikov (<alexander@kojevnikov.com>)
+## Authors & Attribution
 
-Contributors:
+### Rust + Iced Rewrite
 
-* Andreas Cadhalpun
-* Colin Watson
-* Daniel Hams
-* Fabian Deutsch
-* Jonathan Gonzalez V
-* Simon Ruderich
-* Stefan Kost
-* Thibault North
+* rpratama-codes (<https://github.com/rpratama-codes/spek-rust>)
 
-Translators:
+### Upstream Projects
 
-* Adolfo Jayme Barrientos
-* Aleksandar Todorovic
-* Antón Méixome
-* Florent Thoumie
-* Giuseppe D. Barbagallo
-* Huang Shibing
-* Jonathan Gonzalez V
-* Olga Vasylevska
-* Patrik Škulavík
-* Pavel Fric
-* Philipp Defner
-* Piotr Drąg
-* Ryan Smith
-* Tero Talvio
-* Tiago Rinaldi
-* Toms Zvīnis
-* Vincent A
-* Wasilis Mandratzis
-* Wouter Bolsterlee
-* Many more (let me know if you translated Spek and want your full name
-  listed here)
+This project is a Rust rewrite derived from:
 
-Artist:
+* [Spek-X](https://github.com/MikeWang000000/spek-X) by Mike Wang and contributors
+* [Spek-alternative](https://github.com/withmorten/spek-alternative) by Morten and contributors
+* [Spek](https://github.com/alexkay/spek) by Alexander Kojevnikov (<alexander@kojevnikov.com>) and contributors:
+  * Andreas Cadhalpun
+  * Colin Watson
+  * Daniel Hams
+  * Fabian Deutsch
+  * Jonathan Gonzalez V
+  * Simon Ruderich
+  * Stefan Kost
+  * Thibault North
 
-* Olga Vasylevska
+### Artwork
 
-## Binary packages
+* Application icons (`data/icons/`): Olga Vasylevska
 
-Official binary packages for Windows and OS X in addition to Spek include the
-following components:
+## Third-Party Dependencies
 
-* [wxWidgets](http://www.wxwidgets.org/) is distributed under wxWindows 3.1 (see
-  lic/wxWindows).
+Spek-X (Rust + Iced) depends on open-source Rust crates and invokes `ffmpeg` / `ffprobe` at runtime.
 
-* [FFmpeg](http://ffmpeg.org/) is distributed under GNU GPL (see lic/GPL).
+### Direct Rust Dependencies
 
-* [pthreads-win32](http://sources.redhat.com/pthreads-win32/) is distributed
-  under GNU LGPL (see lic/LGPL).
+* [ab_glyph](https://github.com/alexheretic/ab-glyph) — Apache-2.0 (see [lic/ab_glyph](lic/ab_glyph))
+* [clap](https://github.com/clap-rs/clap) — MIT OR Apache-2.0 (see [lic/clap](lic/clap))
+* [dirs](https://github.com/soc/dirs-rs) — MIT OR Apache-2.0 (see [lic/dirs](lic/dirs))
+* [futures](https://github.com/rust-lang/futures-rs) — MIT OR Apache-2.0 (see [lic/futures](lic/futures))
+* [iced](https://github.com/iced-rs/iced) — MIT (see [lic/iced](lic/iced))
+* [image](https://github.com/image-rs/image) — MIT OR Apache-2.0 (see [lic/image](lic/image))
+* [realfft](https://github.com/HEnquist/realfft) — MIT (see [lic/realfft](lic/realfft))
+* [rfd](https://github.com/PolyMeilex/rfd) — MIT (see [lic/rfd](lic/rfd))
+* [serde](https://github.com/serde-rs/serde) — MIT OR Apache-2.0 (see [lic/serde](lic/serde))
+* [serde_json](https://github.com/serde-rs/json) — MIT OR Apache-2.0 (see [lic/serde_json](lic/serde_json))
+* [tokio](https://github.com/tokio-rs/tokio) — MIT (see [lic/tokio](lic/tokio))
 
-* [libjpeg](http://www.ijg.org/) is distributed under the IJG licence (see
-  lic/IJG).
+### Runtime Dependencies
 
-* [libpng](http://www.libpng.org/pub/png/libpng.html) is distributed under the
-  libpng licence (see lic/libpng).
+* [FFmpeg](https://ffmpeg.org/) (`ffmpeg` / `ffprobe`) — GNU LGPL / GNU GPL (see [lic/GPL](lic/GPL))
 
-* The regex library used by wxWidgets is (c) 1998, 1999 Henry Spencer (see
-  lic/regex).
+### Transitive Rust Dependencies
 
-* [libtiff](http://www.remotesensing.org/libtiff/) is distributed under a
-  BSD-like licence (see lic/libtiff).
-
-* [expat](http://expat.sourceforge.net/) is distributed under the Expat licence
-  (see lic/Expat).
-
-* [zlib](http://www.zlib.net/) is distributed under the zlib licence (see
-  lic/zlib).
-
-* Spek is bundled with toolbar icons from the
-  [Dropline Neu!](http://art.gnome.org/themes/icon) icon theme. The icons are
-  (c) Silvestre Herrera, distributed under GNU GPL (see lic/GPL).
+For the complete list of all resolved Rust crates, their SPDX licenses, and copyright notices, see [lic/THIRD_PARTY_LICENSES.md](lic/THIRD_PARTY_LICENSES.md). Regenerate after dependency updates with `make licenses`.
