@@ -149,9 +149,13 @@ if [[ -f "${PROJ_DIR}/man/spek.1" ]]; then
     mkdir -p "${APPDIR}/usr/share/man/man1"
     install -m 0644 "${PROJ_DIR}/man/spek.1" "${APPDIR}/usr/share/man/man1/spek.1"
 fi
-if [[ -f "${PROJ_DIR}/LICENCE.md" ]]; then
+if [[ -f "${PROJ_DIR}/LICENSE" ]]; then
     mkdir -p "${APPDIR}/usr/share/doc/spek"
-    install -m 0644 "${PROJ_DIR}/LICENCE.md" "${APPDIR}/usr/share/doc/spek/LICENCE.md"
+    install -m 0644 "${PROJ_DIR}/LICENSE" "${APPDIR}/usr/share/doc/spek/LICENSE"
+fi
+if [[ -f "${PROJ_DIR}/NOTICE.md" ]]; then
+    mkdir -p "${APPDIR}/usr/share/doc/spek"
+    install -m 0644 "${PROJ_DIR}/NOTICE.md" "${APPDIR}/usr/share/doc/spek/NOTICE.md"
 fi
 if [[ -d "${PROJ_DIR}/lic" ]]; then
     mkdir -p "${APPDIR}/usr/share/doc/spek/lic"

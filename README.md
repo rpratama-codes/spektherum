@@ -100,3 +100,8 @@ cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
+
+## License
+
+Licensed under the [GNU General Public License v3.0](LICENSE) (`GPL-3.0-only`).
+See [NOTICE.md](NOTICE.md) and [lic/THIRD_PARTY_LICENSES.md](lic/THIRD_PARTY_LICENSES.md) for author attribution and third-party dependency licenses.
