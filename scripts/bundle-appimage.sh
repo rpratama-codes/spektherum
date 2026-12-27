@@ -102,7 +102,7 @@ fi
 cp "${DESKTOP_DST}" "${APPDIR}/spektherum.desktop"
 
 # Install hicolor icons
-for size in 16x16 22x22 24x24 32x32 48x48; do
+for size in 16x16 22x22 24x24 32x32 48x48 64x64 128x128 256x256 512x512; do
     icon_src="${PROJ_DIR}/data/icons/${size}/spektherum.png"
     if [[ -f "${icon_src}" ]]; then
         mkdir -p "${APPDIR}/usr/share/icons/hicolor/${size}/apps"
@@ -115,7 +115,7 @@ if [[ -f "${SVG_ICON}" ]]; then
     install -m 0644 "${SVG_ICON}" "${APPDIR}/usr/share/icons/hicolor/scalable/apps/spektherum.svg"
 fi
 
-# Render a crisp 256x256 PNG icon from scalable SVG for top-level AppImage icon & .DirIcon
+# Use pre-rendered 256x256 PNG (or render from SVG as fallback) for top-level AppImage icon & .DirIcon
 mkdir -p "${APPDIR}/usr/share/icons/hicolor/256x256/apps"
 ICON_256="${APPDIR}/usr/share/icons/hicolor/256x256/apps/spektherum.png"
 
@@ -136,7 +136,7 @@ render_256_icon() {
     fi
 }
 
-if render_256_icon && [[ -s "${ICON_256}" ]]; then
+if [[ -s "${ICON_256}" ]] || (render_256_icon && [[ -s "${ICON_256}" ]]); then
     cp "${ICON_256}" "${APPDIR}/spektherum.png"
 else
     rm -rf "${APPDIR}/usr/share/icons/hicolor/256x256"
