@@ -1,7 +1,7 @@
-# Spek-X (Rust + Iced) — Attribution & Third-Party Notices
+# Spektherum — Attribution & Third-Party Notices
 
 ```text
-Spek-X (Rust + Iced) - Acoustic Spectrum Analyser
+Spektherum - Acoustic Spectrum Analyser (Rust + Iced)
 Copyright (C) 2026 rpratama-codes
 Copyright (C) 2022-2026 Mike Wang and Spek-X contributors
 Copyright (C) 2010-2013 Alexander Kojevnikov and Spek contributors
@@ -25,7 +25,7 @@ SPDX-License-Identifier: `GPL-3.0-only` — full license text in [LICENSE](LICEN
 
 ### Rust + Iced Rewrite
 
-* rpratama-codes (<https://github.com/rpratama-codes/spek-rust>)
+* rpratama-codes (<https://github.com/rpratama-codes/spektherum>)
 
 ### Upstream Projects
 
@@ -49,7 +49,7 @@ This project is a Rust rewrite derived from:
 
 ## Third-Party Dependencies
 
-Spek-X (Rust + Iced) depends on open-source Rust crates and invokes `ffmpeg` / `ffprobe` at runtime.
+Spektherum depends on open-source Rust crates and invokes `ffmpeg` / `ffprobe` at runtime.
 
 ### Direct Rust Dependencies
 

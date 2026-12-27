@@ -1,16 +1,16 @@
-# SPEK-X(1) User's Guide | Version 0.9.4
+# SPEKTHERUM(1) User's Guide | Version 0.9.4
 
 ## NAME
 
-Spek-X - Acoustic Spectrum Analyser
+Spektherum - Acoustic Spectrum Analyser
 
 ## SYNOPSIS
 
-`spek` [*OPTION* *...*] \[*FILE*] \[*PNG*] \[*WIDTH*] \[*HEIGHT*]
+`spektherum` [*OPTION* *...*] \[*FILE*] \[*PNG*] \[*WIDTH*] \[*HEIGHT*]
 
 ## DESCRIPTION
 
-*Spek-X* generates a spectrogram for the input audio file.
+*Spektherum* generates a spectrogram for the input audio file.
 
 ## ARGUMENTS
 
@@ -82,8 +82,8 @@ On macOS use the Command key instead of Ctrl.
 
 ## FILES
 
-*~/.config/spek/preferences*
-:   The configuration file for *Spek-X*, stored in a simple INI format.
+*~/.config/spektherum/preferences*
+:   The configuration file for *Spektherum*, stored in a simple INI format.
 
 ## AUTHORS
 
@@ -92,4 +92,4 @@ in the NOTICE.md file distributed with the source code.
 
 ## DISTRIBUTION
 
-The latest version of *Spek-X* may be downloaded from <https://github.com/MikeWang000000/spek-X>.
+The latest version of *Spektherum* may be downloaded from <https://github.com/rpratama-codes/spektherum>.

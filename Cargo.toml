@@ -1,11 +1,11 @@
 [package]
-name = "spek"
+name = "spektherum"
 version = "0.9.4"
 edition = "2024"
-description = "Spek-X - Acoustic Spectrum Analyser (Rust + Iced)"
+description = "Spektherum - Acoustic Spectrum Analyser (Rust + Iced)"
 license = "GPL-3.0-only"
 readme = "README.md"
-repository = "https://github.com/rpratama-codes/spek-rust"
+repository = "https://github.com/rpratama-codes/spektherum"
 keywords = ["audio", "spectrogram", "fft", "spectrum", "iced"]
 categories = ["multimedia::audio", "visualization"]
 

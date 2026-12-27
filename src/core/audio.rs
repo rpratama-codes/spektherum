@@ -483,7 +483,7 @@ mod tests {
 
     #[test]
     fn probe_nonexistent_and_decoder_validation() {
-        let info = probe_audio(Path::new("/nonexistent/spek_missing_file.flac"), 0);
+        let info = probe_audio(Path::new("/nonexistent/spektherum_missing_file.flac"), 0);
         assert_eq!(info.error, AudioError::CannotOpenFile);
         assert!(matches!(
             AudioDecoder::open(&info, 0),

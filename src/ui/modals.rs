@@ -40,7 +40,7 @@ pub fn about_modal<'a>(icon_handle: &image::Handle) -> Element<'a, Message> {
             text(format!("{PACKAGE_NAME} {PACKAGE_VERSION}"))
                 .size(19)
                 .color(Color::WHITE),
-            text("Spek - Acoustic Spectrum Analyser (Rust + Iced)")
+            text("Spektherum - Acoustic Spectrum Analyser (Rust + Iced)")
                 .size(13)
                 .color(Color::from_rgb(0.78, 0.80, 0.84)),
         ]
@@ -63,7 +63,7 @@ Shortcuts:
     let content = column![
         header,
         rule::horizontal(1),
-        text("Copyright (c) 2010-2013 Alexander Kojevnikov and contributors.\nSpek-X by Mike Wang & contributors.")
+        text("Copyright (c) 2026 rpratama-codes.\nDerived from Spek-X (Mike Wang) and Spek (Alexander Kojevnikov).")
             .size(12)
             .color(Color::from_rgb(0.76, 0.78, 0.82)),
         container(
@@ -83,7 +83,7 @@ Shortcuts:
             ..Default::default()
         }),
         row![
-            toolbar_button("Spek-X Website", Message::OpenWebsite),
+            toolbar_button("Spektherum Website", Message::OpenWebsite),
             Space::new().width(Length::Fill),
             button(text("Close").size(13))
                 .padding([6, 18])

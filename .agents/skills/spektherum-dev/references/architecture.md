@@ -1,4 +1,4 @@
-# Spek-X Architecture & Invariants Reference
+# Spektherum Architecture & Invariants Reference
 
 ## Audio & DSP Pipeline (`src/core/`)
 
@@ -26,5 +26,5 @@
 
 ## Preferences (`src/config.rs`)
 
-- Stored in `${XDG_CONFIG_HOME:-~/.config}/spek/preferences` (Spek-compatible INI format).
+- Stored in `${XDG_CONFIG_HOME:-~/.config}/spektherum/preferences` (Spek-compatible INI format).
 - `[general]` keys: `language`, `hidepath` (`0`/`1`), `showdetails` (`0`/`1`), `width` (`>= 200`), `height` (`>= 200`). Unknown keys and sections are preserved across round-trips.

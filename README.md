@@ -1,8 +1,8 @@
-# Spek-X (Rust + Iced)
+# Spektherum
 
-Spek-X is an acoustic spectrum analyser rewritten in **Rust** using the **[Iced](https://iced.rs)** GUI framework (initially targeting Linux).
+Spektherum is an acoustic spectrum analyser written in **Rust** using the **[Iced](https://iced.rs)** GUI framework (targeting Linux).
 
-It is a rewrite of [Spek-X](https://github.com/MikeWang000000/spek-X), originally derived from [Spek-alternative](https://github.com/withmorten/spek-alternative) and [Spek](https://github.com/alexkay/spek).
+It is a Rust rewrite inspired by [Spek-X](https://github.com/MikeWang000000/spek-X), originally derived from [Spek-alternative](https://github.com/withmorten/spek-alternative) and [Spek](https://github.com/alexkay/spek).
 
 ## Features
 
@@ -12,8 +12,8 @@ It is a rewrite of [Spek-X](https://github.com/MikeWang000000/spek-X), originall
 - Spectrum, SoX, and Mono color palettes with instant recoloring on palette or dB range adjustments
 - Interactive hover crosshair showing time and frequency coordinates
 - Drag-and-drop audio files onto the window
-- Export spectrogram as PNG from the GUI (`Ctrl+S`) or headlessly from the CLI (`spek FILE PNG [WIDTH HEIGHT]`)
-- Preferences persisted in `~/.config/spek/preferences` (compatible with Spek INI format)
+- Export spectrogram as PNG from the GUI (`Ctrl+S`) or headlessly from the CLI (`spektherum FILE PNG [WIDTH HEIGHT]`)
+- Preferences persisted in `~/.config/spektherum/preferences` (compatible with Spek INI format)
 
 ## Prerequisites (Linux)
 
@@ -24,7 +24,7 @@ It is a rewrite of [Spek-X](https://github.com/MikeWang000000/spek-X), originall
 
 ```bash
 cargo build --release
-./target/release/spek [FILE]
+./target/release/spektherum [FILE]
 ```
 
 Or run directly with Cargo:
@@ -41,7 +41,7 @@ cargo run -- path/to/audio.flac output.png 900 600
 
 ## AppImage Packaging (Linux)
 
-Bundle an already-built `target/release/spek` into an AppImage:
+Bundle an already-built `target/release/spektherum` into an AppImage:
 
 ```bash
 make appimage
@@ -54,7 +54,7 @@ make appimage-build
 # or: ./scripts/bundle-appimage.sh --build
 ```
 
-The generated AppImage is written to `target/appimage/Spek-<version>-<arch>.AppImage` (automatically downloads `appimagetool` into `target/appimage/tools/` if not already installed).
+The generated AppImage is written to `target/appimage/Spektherum-<version>-<arch>.AppImage` (automatically downloads `appimagetool` into `target/appimage/tools/` if not already installed).
 
 ## Keyboard Shortcuts
 
@@ -79,7 +79,7 @@ src/
 ├── lib.rs              # Library root & shared constants/assets
 ├── main.rs             # Thin binary entrypoint
 ├── cli.rs              # CLI argument parsing & headless PNG export
-├── config.rs           # INI preferences (~/.config/spek/preferences)
+├── config.rs           # INI preferences (~/.config/spektherum/preferences)
 ├── core/               # Audio probing/decoding, FFT, palettes, analysis pipeline
 ├── render/             # Spectrogram buffer, ruler geometry, offscreen PNG renderer
 └── ui/                 # Iced application, canvas, toolbar/statusbar, modals, shortcuts

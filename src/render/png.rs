@@ -196,18 +196,17 @@ pub fn render_to_image(params: &RenderParams<'_>) -> RgbaImage {
         _ => (14.0, 16.0, 12.0),
     };
 
-    // Spek-X version badge
+    // Spektherum version badge (stacked so longer brand name fits cleanly in RPAD)
     if let (Some(nf), Some(bf)) = (normal_font.as_ref(), bold_font) {
         let bx = (w as i32 - rpad + gap) as f32;
-        let by = tpad as f32 - 2.0 * gap as f32 - 2.0 * normal_h;
+        let by = tpad as f32 - gap as f32 - small_h - normal_h - 2.0;
         draw_text(&mut img, bf, normal_scale, bx, by, PACKAGE_NAME);
-        let name_w = measure_text(bf, normal_scale, &format!("{PACKAGE_NAME} ")).0;
         draw_text(
             &mut img,
             nf,
             small_scale,
-            bx + name_w,
-            tpad as f32 - 2.0 * gap as f32 - normal_h - small_h,
+            bx,
+            tpad as f32 - gap as f32 - small_h,
             PACKAGE_VERSION,
         );
     }

@@ -35,7 +35,7 @@ fn bold_font() -> Font {
 }
 
 /// Approximate character width trim for canvas display text so long paths
-/// never collide with the Spek-X version badge.
+/// never collide with the Spektherum version badge.
 fn trim_display_text(s: &str, max_width: f32, avg_char_w: f32, trim_end: bool) -> String {
     if max_width <= 0.0 || s.is_empty() {
         return String::new();
@@ -74,7 +74,7 @@ impl<'a, Message> canvas::Program<Message> for SpectrogramCanvas<'a> {
         let w = bounds.width;
         let h = bounds.height;
 
-        // Pure black background matching Spek-X
+        // Pure black background
         frame.fill_rectangle(Point::ORIGIN, bounds.size(), Color::BLACK);
 
         let spec_w = w - LPAD - RPAD;
@@ -84,11 +84,11 @@ impl<'a, Message> canvas::Program<Message> for SpectrogramCanvas<'a> {
         let large_h = FONT_LARGE_SIZE * 1.25;
         let small_h = FONT_SMALL_SIZE * 1.25;
 
-        // Top-right Spek-X version badge
+        // Top-right Spektherum version badge (stacked so name and version never overlap)
         let badge_x = w - RPAD + GAP;
         frame.fill_text(Text {
             content: PACKAGE_NAME.to_string(),
-            position: Point::new(badge_x, TPAD - 2.0 * GAP - normal_h - normal_h),
+            position: Point::new(badge_x, TPAD - GAP - small_h - normal_h - 2.0),
             color: Color::WHITE,
             size: FONT_NORMAL_SIZE.into(),
             font: bold_font(),
@@ -96,7 +96,7 @@ impl<'a, Message> canvas::Program<Message> for SpectrogramCanvas<'a> {
         });
         frame.fill_text(Text {
             content: PACKAGE_VERSION.to_string(),
-            position: Point::new(badge_x + 52.0, TPAD - 2.0 * GAP - normal_h - small_h),
+            position: Point::new(badge_x, TPAD - GAP - small_h),
             color: Color::from_rgb(0.85, 0.85, 0.85),
             size: FONT_SMALL_SIZE.into(),
             font: Font::DEFAULT,

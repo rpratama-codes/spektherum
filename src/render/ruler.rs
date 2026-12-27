@@ -1,4 +1,4 @@
-/// Layout constants matching Spek-X's spectrogram geometry.
+/// Layout constants matching Spektherum's spectrogram geometry.
 pub const LPAD: f32 = 60.0;
 pub const TPAD: f32 = 60.0;
 pub const RPAD: f32 = 92.0;

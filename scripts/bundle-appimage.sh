@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJ_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 ARCH="${ARCH:-$(uname -m)}"
-BIN_PATH="${BIN_PATH:-${PROJ_DIR}/target/release/spek}"
+BIN_PATH="${BIN_PATH:-${PROJ_DIR}/target/release/spektherum}"
 BUILD_RELEASE="${BUILD_RELEASE:-0}"
 STRIP_BINARY="${STRIP_BINARY:-1}"
 OUTPUT=""
@@ -14,12 +14,12 @@ usage() {
     cat <<EOF
 Usage: $(basename "$0") [OPTIONS]
 
-Bundle Spek-X into a Linux AppImage.
+Bundle Spektherum into a Linux AppImage.
 
 Options:
   --build           Run 'cargo build --release --locked' before bundling
-  --bin PATH        Path to the compiled spek binary (default: target/release/spek)
-  --output PATH     Output AppImage path (default: target/appimage/Spek-<version>-<arch>.AppImage)
+  --bin PATH        Path to the compiled spektherum binary (default: target/release/spektherum)
+  --output PATH     Output AppImage path (default: target/appimage/Spektherum-<version>-<arch>.AppImage)
   --no-strip        Do not strip the binary copied into the AppDir
   -h, --help        Show this help message
 EOF
@@ -62,9 +62,9 @@ if [[ -z "${VERSION}" ]]; then
 fi
 
 WORK_DIR="${PROJ_DIR}/target/appimage"
-APPDIR="${WORK_DIR}/Spek.AppDir"
+APPDIR="${WORK_DIR}/Spektherum.AppDir"
 TOOLS_DIR="${WORK_DIR}/tools"
-OUTPUT="${OUTPUT:-${WORK_DIR}/Spek-${VERSION}-${ARCH}.AppImage}"
+OUTPUT="${OUTPUT:-${WORK_DIR}/Spektherum-${VERSION}-${ARCH}.AppImage}"
 
 if [[ "${BUILD_RELEASE}" == "1" || ! -f "${BIN_PATH}" ]]; then
     echo "==> Building release binary..."
@@ -84,14 +84,14 @@ mkdir -p \
     "${APPDIR}/usr/share/icons/hicolor/scalable/apps"
 
 # Install binary
-install -m 0755 "${BIN_PATH}" "${APPDIR}/usr/bin/spek"
+install -m 0755 "${BIN_PATH}" "${APPDIR}/usr/bin/spektherum"
 if [[ "${STRIP_BINARY}" == "1" ]] && command -v strip >/dev/null 2>&1; then
-    strip --strip-unneeded "${APPDIR}/usr/bin/spek" || strip "${APPDIR}/usr/bin/spek" || true
+    strip --strip-unneeded "${APPDIR}/usr/bin/spektherum" || strip "${APPDIR}/usr/bin/spektherum" || true
 fi
 
 # Install and validate desktop launcher
-DESKTOP_SRC="${PROJ_DIR}/data/spek.desktop"
-DESKTOP_DST="${APPDIR}/usr/share/applications/spek.desktop"
+DESKTOP_SRC="${PROJ_DIR}/data/spektherum.desktop"
+DESKTOP_DST="${APPDIR}/usr/share/applications/spektherum.desktop"
 install -m 0644 "${DESKTOP_SRC}" "${DESKTOP_DST}"
 
 if command -v desktop-file-validate >/dev/null 2>&1; then
@@ -99,25 +99,25 @@ if command -v desktop-file-validate >/dev/null 2>&1; then
     desktop-file-validate "${DESKTOP_DST}"
 fi
 
-cp "${DESKTOP_DST}" "${APPDIR}/spek.desktop"
+cp "${DESKTOP_DST}" "${APPDIR}/spektherum.desktop"
 
 # Install hicolor icons
 for size in 16x16 22x22 24x24 32x32 48x48; do
-    icon_src="${PROJ_DIR}/data/icons/${size}/spek.png"
+    icon_src="${PROJ_DIR}/data/icons/${size}/spektherum.png"
     if [[ -f "${icon_src}" ]]; then
         mkdir -p "${APPDIR}/usr/share/icons/hicolor/${size}/apps"
-        install -m 0644 "${icon_src}" "${APPDIR}/usr/share/icons/hicolor/${size}/apps/spek.png"
+        install -m 0644 "${icon_src}" "${APPDIR}/usr/share/icons/hicolor/${size}/apps/spektherum.png"
     fi
 done
 
-SVG_ICON="${PROJ_DIR}/data/icons/scalable/spek.svg"
+SVG_ICON="${PROJ_DIR}/data/icons/scalable/spektherum.svg"
 if [[ -f "${SVG_ICON}" ]]; then
-    install -m 0644 "${SVG_ICON}" "${APPDIR}/usr/share/icons/hicolor/scalable/apps/spek.svg"
+    install -m 0644 "${SVG_ICON}" "${APPDIR}/usr/share/icons/hicolor/scalable/apps/spektherum.svg"
 fi
 
 # Render a crisp 256x256 PNG icon from scalable SVG for top-level AppImage icon & .DirIcon
 mkdir -p "${APPDIR}/usr/share/icons/hicolor/256x256/apps"
-ICON_256="${APPDIR}/usr/share/icons/hicolor/256x256/apps/spek.png"
+ICON_256="${APPDIR}/usr/share/icons/hicolor/256x256/apps/spektherum.png"
 
 render_256_icon() {
     if [[ ! -f "${SVG_ICON}" ]]; then
@@ -137,29 +137,29 @@ render_256_icon() {
 }
 
 if render_256_icon && [[ -s "${ICON_256}" ]]; then
-    cp "${ICON_256}" "${APPDIR}/spek.png"
+    cp "${ICON_256}" "${APPDIR}/spektherum.png"
 else
     rm -rf "${APPDIR}/usr/share/icons/hicolor/256x256"
-    cp "${PROJ_DIR}/data/icons/48x48/spek.png" "${APPDIR}/spek.png"
+    cp "${PROJ_DIR}/data/icons/48x48/spektherum.png" "${APPDIR}/spektherum.png"
 fi
-ln -sf spek.png "${APPDIR}/.DirIcon"
+ln -sf spektherum.png "${APPDIR}/.DirIcon"
 
-# Optional manpage & license
-if [[ -f "${PROJ_DIR}/man/spek.1" ]]; then
+# Optional manpage & license docs
+if [[ -f "${PROJ_DIR}/man/spektherum.1" ]]; then
     mkdir -p "${APPDIR}/usr/share/man/man1"
-    install -m 0644 "${PROJ_DIR}/man/spek.1" "${APPDIR}/usr/share/man/man1/spek.1"
+    install -m 0644 "${PROJ_DIR}/man/spektherum.1" "${APPDIR}/usr/share/man/man1/spektherum.1"
 fi
 if [[ -f "${PROJ_DIR}/LICENSE" ]]; then
-    mkdir -p "${APPDIR}/usr/share/doc/spek"
-    install -m 0644 "${PROJ_DIR}/LICENSE" "${APPDIR}/usr/share/doc/spek/LICENSE"
+    mkdir -p "${APPDIR}/usr/share/doc/spektherum"
+    install -m 0644 "${PROJ_DIR}/LICENSE" "${APPDIR}/usr/share/doc/spektherum/LICENSE"
 fi
 if [[ -f "${PROJ_DIR}/NOTICE.md" ]]; then
-    mkdir -p "${APPDIR}/usr/share/doc/spek"
-    install -m 0644 "${PROJ_DIR}/NOTICE.md" "${APPDIR}/usr/share/doc/spek/NOTICE.md"
+    mkdir -p "${APPDIR}/usr/share/doc/spektherum"
+    install -m 0644 "${PROJ_DIR}/NOTICE.md" "${APPDIR}/usr/share/doc/spektherum/NOTICE.md"
 fi
 if [[ -d "${PROJ_DIR}/lic" ]]; then
-    mkdir -p "${APPDIR}/usr/share/doc/spek/lic"
-    cp -a "${PROJ_DIR}/lic/." "${APPDIR}/usr/share/doc/spek/lic/"
+    mkdir -p "${APPDIR}/usr/share/doc/spektherum/lic"
+    cp -a "${PROJ_DIR}/lic/." "${APPDIR}/usr/share/doc/spektherum/lic/"
 fi
 
 # Create AppRun entrypoint
@@ -170,7 +170,7 @@ SELF="$(readlink -f "$0")"
 HERE="${SELF%/*}"
 export PATH="${HERE}/usr/bin:${PATH}"
 export XDG_DATA_DIRS="${HERE}/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
-exec "${HERE}/usr/bin/spek" "$@"
+exec "${HERE}/usr/bin/spektherum" "$@"
 EOF
 chmod 0755 "${APPDIR}/AppRun"
 

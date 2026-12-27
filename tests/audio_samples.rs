@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use spek::core::audio::{AudioDecoder, AudioError, probe_audio};
+use spektherum::core::audio::{AudioDecoder, AudioError, probe_audio};
 
 struct Expected {
     error: AudioError,

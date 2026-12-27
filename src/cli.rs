@@ -15,12 +15,12 @@ use crate::core::pipeline::{
 use crate::render::ruler::{LPAD, RPAD};
 use crate::render::{RenderParams, SpectrogramBuffer, save_png};
 
-/// Spek-X - Acoustic Spectrum Analyser
+/// Spektherum - Acoustic Spectrum Analyser
 #[derive(Parser, Debug)]
 #[command(
-    name = "spek",
+    name = "spektherum",
     disable_version_flag = true,
-    about = "Spek-X generates a spectrogram for the input audio file."
+    about = "Spektherum generates a spectrogram for the input audio file."
 )]
 pub struct Cli {
     /// Display the version and exit
@@ -54,7 +54,7 @@ fn is_png_writable(png_path: &Path) -> bool {
     if png_path.exists() {
         OpenOptions::new().write(true).open(png_path).is_ok()
     } else if let Some(parent) = png_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        let probe = parent.join(format!(".spek_write_probe_{}", std::process::id()));
+        let probe = parent.join(format!(".spektherum_write_probe_{}", std::process::id()));
         if OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -168,14 +168,14 @@ mod tests {
 
     #[test]
     fn cli_parses_flags_and_positional_args() {
-        let v = Cli::try_parse_from(["spek", "--version"]).expect("parse --version");
+        let v = Cli::try_parse_from(["spektherum", "--version"]).expect("parse --version");
         assert!(v.version);
         assert!(v.file.is_none());
 
-        let short_v = Cli::try_parse_from(["spek", "-V"]).expect("parse -V");
+        let short_v = Cli::try_parse_from(["spektherum", "-V"]).expect("parse -V");
         assert!(short_v.version);
 
-        let full = Cli::try_parse_from(["spek", "song.flac", "out.png", "1024", "768"])
+        let full = Cli::try_parse_from(["spektherum", "song.flac", "out.png", "1024", "768"])
             .expect("parse full args");
         assert!(!full.version);
         assert_eq!(full.file, Some(PathBuf::from("song.flac")));
@@ -190,13 +190,13 @@ mod tests {
         prefs.window_width = 900;
         prefs.window_height = 600;
 
-        let explicit = Cli::try_parse_from(["spek", "a.wav", "b.png", "800", "500"]).unwrap();
+        let explicit = Cli::try_parse_from(["spektherum", "a.wav", "b.png", "800", "500"]).unwrap();
         assert_eq!(explicit.dimensions(&prefs), (800, 500));
 
-        let omitted = Cli::try_parse_from(["spek", "a.wav"]).unwrap();
+        let omitted = Cli::try_parse_from(["spektherum", "a.wav"]).unwrap();
         assert_eq!(omitted.dimensions(&prefs), (900, 600));
 
-        let zero_dim = Cli::try_parse_from(["spek", "a.wav", "b.png", "0", "500"]).unwrap();
+        let zero_dim = Cli::try_parse_from(["spektherum", "a.wav", "b.png", "0", "500"]).unwrap();
         assert_eq!(zero_dim.dimensions(&prefs), (900, 600));
     }
 
@@ -213,10 +213,10 @@ mod tests {
         ));
 
         let writable =
-            std::env::temp_dir().join(format!("spek_writable_{}.png", std::process::id()));
+            std::env::temp_dir().join(format!("spektherum_writable_{}.png", std::process::id()));
         assert!(is_png_writable(&writable));
 
-        let unwritable = Path::new("/nonexistent_dir_spek_test/out.png");
+        let unwritable = Path::new("/nonexistent_dir_spektherum_test/out.png");
         assert!(!is_png_writable(unwritable));
     }
 }

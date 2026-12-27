@@ -3633,7 +3633,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "spek"
+name = "spektherum"
 version = "0.9.4"
 dependencies = [
  "ab_glyph",

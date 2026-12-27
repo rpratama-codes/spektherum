@@ -42,8 +42,8 @@ jobs:
 
       - name: Smoke test CLI and headless PNG export
         run: |
-          ./target/release/spek --version
-          ./target/release/spek --help
-          ./target/release/spek tests/samples/2ch-48000Hz-16bps.flac /tmp/spek-ci-test.png 800 500
-          test -s /tmp/spek-ci-test.png
-          file /tmp/spek-ci-test.png
+          ./target/release/spektherum --version
+          ./target/release/spektherum --help
+          ./target/release/spektherum tests/samples/2ch-48000Hz-16bps.flac /tmp/spektherum-ci-test.png 800 500
+          test -s /tmp/spektherum-ci-test.png
+          file /tmp/spektherum-ci-test.png

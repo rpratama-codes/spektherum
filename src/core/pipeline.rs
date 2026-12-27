@@ -148,7 +148,7 @@ pub enum PipelineEvent {
     Finished,
 }
 
-/// Run the full Spek analysis pipeline, calling `on_event` with metadata, batched
+/// Run the full Spektherum analysis pipeline, calling `on_event` with metadata, batched
 /// spectrogram columns, and completion. Respects `cancel` for immediate abort.
 pub fn run_pipeline<F>(config: &PipelineConfig, cancel: &Arc<AtomicBool>, mut on_event: F)
 where
@@ -396,7 +396,7 @@ mod tests {
     #[test]
     fn run_pipeline_missing_file_and_cancellation() {
         let config = PipelineConfig {
-            path: PathBuf::from("/nonexistent/spek_pipeline_missing.flac"),
+            path: PathBuf::from("/nonexistent/spektherum_pipeline_missing.flac"),
             stream: 0,
             channel: 0,
             window_function: WindowFunction::Hann,

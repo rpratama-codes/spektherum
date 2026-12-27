@@ -29,14 +29,14 @@ impl Default for Preferences {
 }
 
 impl Preferences {
-    /// Returns `~/.config/spek/preferences` (respecting `XDG_CONFIG_HOME`).
+    /// Returns `~/.config/spektherum/preferences` (respecting `XDG_CONFIG_HOME`).
     pub fn config_path() -> PathBuf {
         let base = std::env::var_os("XDG_CONFIG_HOME")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .or_else(dirs::config_dir)
             .unwrap_or_else(|| PathBuf::from("."));
-        base.join("spek").join("preferences")
+        base.join("spektherum").join("preferences")
     }
 
     pub fn load() -> Self {

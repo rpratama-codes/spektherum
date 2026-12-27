@@ -8,6 +8,7 @@ use futures::SinkExt;
 use iced::widget::{canvas, column, image, stack};
 use iced::{Element, Length, Size, Subscription, Task, Theme, event, window};
 
+use crate::ICON_PNG;
 use crate::config::Preferences;
 use crate::core::fft::bits_to_bands;
 use crate::core::palette::{Palette, build_palette_rgba};
@@ -22,7 +23,6 @@ use crate::ui::message::{ActiveModal, LaunchConfig, Message};
 use crate::ui::modals::{about_modal, modal_backdrop, preferences_modal};
 use crate::ui::shortcuts::{handle_runtime_event, map_shortcut};
 use crate::ui::widgets::{STATUSBAR_HEIGHT, TOOLBAR_HEIGHT, ToolbarState, statusbar, toolbar};
-use crate::{ICON_PNG, PACKAGE_VERSION};
 
 const AUDIO_EXTENSIONS: &[&str] = &[
     "3gp", "aac", "ac3", "aif", "aifc", "aiff", "amr", "awb", "ape", "au", "dts", "flac", "flv",
@@ -38,19 +38,19 @@ pub fn run(config: LaunchConfig) -> iced::Result {
 
     iced::application(
         move || {
-            SpekApp::boot(LaunchConfig {
+            SpektherumApp::boot(LaunchConfig {
                 initial_file: config.initial_file.clone(),
                 width,
                 height,
                 preferences: config.preferences.clone(),
             })
         },
-        SpekApp::update,
-        SpekApp::view,
+        SpektherumApp::update,
+        SpektherumApp::view,
     )
-    .title(SpekApp::title)
-    .theme(SpekApp::theme)
-    .subscription(SpekApp::subscription)
+    .title(SpektherumApp::title)
+    .theme(SpektherumApp::theme)
+    .subscription(SpektherumApp::subscription)
     .window(window::Settings {
         size: Size::new(width as f32, height as f32),
         min_size: Some(Size::new(360.0, 260.0)),
@@ -60,7 +60,7 @@ pub fn run(config: LaunchConfig) -> iced::Result {
     .run()
 }
 
-pub struct SpekApp {
+pub struct SpektherumApp {
     prefs: Preferences,
     window_size: Size,
     last_analyzed_width: i32,
@@ -93,7 +93,7 @@ pub struct SpekApp {
     cancel_flag: Option<Arc<AtomicBool>>,
 }
 
-impl SpekApp {
+impl SpektherumApp {
     pub fn boot(config: LaunchConfig) -> (Self, Task<Message>) {
         let palette = Palette::default();
         let fft_bits = DEFAULT_FFT_BITS;
@@ -142,9 +142,9 @@ impl SpekApp {
         if let Some(path) = &self.path
             && let Some(name) = path.file_name().and_then(|n| n.to_str())
         {
-            return format!("Spek - {name}");
+            return format!("Spektherum - {name}");
         }
-        "Spek - Acoustic Spectrum Analyser".to_string()
+        "Spektherum - Acoustic Spectrum Analyser".to_string()
     }
 
     pub fn theme(&self) -> Theme {
@@ -376,14 +376,13 @@ impl SpekApp {
                 self.active_modal = ActiveModal::None;
             }
             Message::OpenHelp => {
-                let url = format!(
-                    "https://github.com/MikeWang000000/spek-X/blob/v{PACKAGE_VERSION}/MANUAL.md"
-                );
-                let _ = Command::new("xdg-open").arg(url).spawn();
+                let _ = Command::new("xdg-open")
+                    .arg("https://github.com/rpratama-codes/spektherum/blob/main/MANUAL.md")
+                    .spawn();
             }
             Message::OpenWebsite => {
                 let _ = Command::new("xdg-open")
-                    .arg("https://github.com/MikeWang000000/spek-X")
+                    .arg("https://github.com/rpratama-codes/spektherum")
                     .spawn();
             }
             Message::Quit => {
@@ -629,8 +628,8 @@ mod tests {
     use super::*;
     use crate::core::audio::{AudioError, AudioInfo};
 
-    fn boot_app() -> SpekApp {
-        let (app, _task) = SpekApp::boot(LaunchConfig {
+    fn boot_app() -> SpektherumApp {
+        let (app, _task) = SpektherumApp::boot(LaunchConfig {
             initial_file: None,
             width: 800,
             height: 600,
@@ -642,7 +641,7 @@ mod tests {
     #[test]
     fn boot_defaults_and_modal_toggles() {
         let mut app = boot_app();
-        assert_eq!(app.title(), "Spek - Acoustic Spectrum Analyser");
+        assert_eq!(app.title(), "Spektherum - Acoustic Spectrum Analyser");
         assert_eq!(app.theme(), Theme::Dark);
         assert_eq!(app.active_modal, ActiveModal::None);
 
@@ -703,7 +702,7 @@ mod tests {
     fn missing_file_sets_status_notice_and_pipeline_updates_state() {
         let mut app = boot_app();
         let _ = app.update(Message::FileSelected(Some(PathBuf::from(
-            "/nonexistent/spek_missing_audio.flac",
+            "/nonexistent/spektherum_missing_audio.flac",
         ))));
         assert!(
             app.status_notice
@@ -759,7 +758,7 @@ mod tests {
 
         // Verify display_title respects hide_full_path
         app.path = Some(PathBuf::from("/music/demo.flac"));
-        assert_eq!(app.title(), "Spek - demo.flac");
+        assert_eq!(app.title(), "Spektherum - demo.flac");
         assert_eq!(app.display_title(), "/music/demo.flac");
         app.prefs.hide_full_path = true;
         assert_eq!(app.display_title(), "demo.flac");
