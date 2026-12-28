@@ -28,8 +28,9 @@ This document specifies the naming standard for Spektherum executables, GitHub R
 - **`<os>`**: Lowercase operating system name.
   - Supported value: `linux`
 - **`<arch>`**: Canonical Linux `uname -m` CPU architecture name.
-  - Supported values:
+  - Published in GitHub Releases:
     - `x86_64` (64-bit x86 / AMD64)
+  - Reserved (currently disabled in CI; supported for local packaging via `scripts/bundle-release.sh`):
     - `aarch64` (64-bit ARM / ARM64)
   - Architecture aliases normalized by `scripts/install.sh` and `scripts/bundle-release.sh`:
     - `amd64` -> `x86_64`
@@ -37,13 +38,11 @@ This document specifies the naming standard for Spektherum executables, GitHub R
 
 ## Examples for Release `v1.0.0`
 
-Every GitHub Release for `v1.0.0` publishes the following five assets:
+The GitHub Release for `v1.0.0` publishes the following assets:
 
 ```text
 spektherum-v1.0.0-linux-x86_64.tar.gz
-spektherum-v1.0.0-linux-aarch64.tar.gz
 Spektherum-1.0.0-x86_64.AppImage
-Spektherum-1.0.0-aarch64.AppImage
 SHA256SUMS
 ```
 
@@ -51,9 +50,7 @@ Download URLs follow the standard GitHub Releases structure:
 
 ```text
 https://github.com/rpratama-codes/spektherum/releases/download/v1.0.0/spektherum-v1.0.0-linux-x86_64.tar.gz
-https://github.com/rpratama-codes/spektherum/releases/download/v1.0.0/spektherum-v1.0.0-linux-aarch64.tar.gz
 https://github.com/rpratama-codes/spektherum/releases/download/v1.0.0/Spektherum-1.0.0-x86_64.AppImage
-https://github.com/rpratama-codes/spektherum/releases/download/v1.0.0/Spektherum-1.0.0-aarch64.AppImage
 https://github.com/rpratama-codes/spektherum/releases/download/v1.0.0/SHA256SUMS
 ```
 
@@ -112,7 +109,7 @@ During installation, `install.sh` sets `Exec=` in `~/.local/share/applications/s
 
 By default, `scripts/install.sh` always installs the latest published GitHub Release:
 
-1. Detects the host OS (`linux`) and canonical architecture (`x86_64` or `aarch64`).
+1. Detects the host OS (`linux`) and canonical architecture (`x86_64`).
 2. Resolves the latest release tag by following the HTTP redirect of:
    `https://github.com/rpratama-codes/spektherum/releases/latest` -> `.../releases/tag/v<version>`
    (falls back to the GitHub REST API `/repos/rpratama-codes/spektherum/releases/latest` if needed).

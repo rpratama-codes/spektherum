@@ -132,10 +132,12 @@ detect_arch() {
             echo "x86_64"
             ;;
         aarch64|arm64)
-            echo "aarch64"
+            echo "Error: prebuilt GitHub releases are currently published for Linux x86_64 only." >&2
+            echo "       On aarch64/arm64, build and install from source with: ./scripts/install.sh --build" >&2
+            exit 1
             ;;
         *)
-            echo "Error: unsupported CPU architecture '${arch}' (supported: x86_64, aarch64)." >&2
+            echo "Error: unsupported CPU architecture '${arch}' (supported prebuilt release arch: x86_64)." >&2
             exit 1
             ;;
     esac
