@@ -1,0 +1,171 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Optional tag or ref to build (dry-run; only tag pushes publish a GitHub Release)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify:
+    name: Verify Release Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Verify Cargo.toml version matches tag
+        id: meta
+        run: |
+          CARGO_VERSION="$(sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)"/\1/p' Cargo.toml | head -n 1)"
+          if [[ -z "${CARGO_VERSION}" ]]; then
+            echo "Error: could not parse version from Cargo.toml" >&2
+            exit 1
+          fi
+          TAG="v${CARGO_VERSION}"
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            REF_TAG="${GITHUB_REF#refs/tags/}"
+            if [[ "${REF_TAG}" != "${TAG}" ]]; then
+              echo "Error: Git tag '${REF_TAG}' does not match Cargo.toml version '${CARGO_VERSION}' (expected '${TAG}')" >&2
+              exit 1
+            fi
+          fi
+          echo "version=${CARGO_VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "Verified version=${CARGO_VERSION} tag=${TAG}"
+
+  build:
+    name: Build Linux (${{ matrix.arch }})
+    needs: verify
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            ffmpeg \
+            fonts-dejavu-core \
+            pkg-config \
+            libxkbcommon-dev \
+            libwayland-dev \
+            desktop-file-utils \
+            file
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting, lints, and tests
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Smoke test release binary
+        run: |
+          ./target/release/spektherum --version
+          ./target/release/spektherum tests/samples/2ch-48000Hz-16bps.flac /tmp/spektherum-release-test.png 800 500
+          test -s /tmp/spektherum-release-test.png
+          file /tmp/spektherum-release-test.png
+          rm -f /tmp/spektherum-release-test.png
+
+      - name: Bundle release tarball
+        run: ./scripts/bundle-release.sh --arch "${{ matrix.arch }}"
+
+      - name: Bundle AppImage
+        run: ARCH="${{ matrix.arch }}" ./scripts/bundle-appimage.sh
+
+      - name: Smoke test AppImage
+        run: |
+          APPIMAGE="target/appimage/Spektherum-${{ needs.verify.outputs.version }}-${{ matrix.arch }}.AppImage"
+          APPIMAGE_EXTRACT_AND_RUN=1 "${APPIMAGE}" --version
+          APPIMAGE_EXTRACT_AND_RUN=1 "${APPIMAGE}" tests/samples/2ch-48000Hz-16bps.flac /tmp/spektherum-appimage-test.png 800 500
+          test -s /tmp/spektherum-appimage-test.png
+          rm -f /tmp/spektherum-appimage-test.png
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-${{ matrix.arch }}
+          path: |
+            target/release-dist/spektherum-v${{ needs.verify.outputs.version }}-linux-${{ matrix.arch }}.tar.gz
+            target/appimage/Spektherum-${{ needs.verify.outputs.version }}-${{ matrix.arch }}.AppImage
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [verify, build]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        run: |
+          cd dist
+          sha256sum spektherum-*.tar.gz Spektherum-*.AppImage > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          EXTRA_FLAGS=()
+          if [[ "${TAG}" == *-* ]]; then
+            EXTRA_FLAGS+=(--prerelease)
+          fi
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/* --clobber
+          else
+            gh release create "${TAG}" dist/* \
+              --title "Spektherum ${TAG}" \
+              --generate-notes \
+              "${EXTRA_FLAGS[@]}"
+          fi

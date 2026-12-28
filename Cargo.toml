@@ -1,6 +1,6 @@
 [package]
 name = "spektherum"
-version = "0.9.4"
+version = "1.0.0"
 edition = "2024"
 description = "Spektherum - Acoustic Spectrum Analyser (Rust + Iced)"
 license = "GPL-3.0-only"

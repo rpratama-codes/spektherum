@@ -37,8 +37,64 @@ Planned features for upcoming releases:
 
 ## Prerequisites (Linux)
 
-- Rust toolchain (`cargo` / `rustc`)
-- `ffmpeg` and `ffprobe` available in `PATH`
+- `ffmpeg` and `ffprobe` available in `PATH` (required at runtime)
+- Rust toolchain (`cargo` / `rustc`, only required when building from source)
+
+## Installation (Linux)
+
+### Install Latest Release from GitHub (`~/.local`)
+
+Download and install the latest GitHub Release binary, desktop launcher, hicolor icons, manpage, and license docs into `~/.local` (verifying `SHA256SUMS` automatically):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/rpratama-codes/spektherum/main/scripts/install.sh | bash
+```
+
+To install a specific release tag or custom prefix:
+
+```bash
+./scripts/install.sh --version v1.0.0
+./scripts/install.sh --prefix /custom/prefix
+```
+
+### Install from a Local Release Build
+
+If you built Spektherum from source (`cargo build --release --locked`), install directly into `~/.local`:
+
+```bash
+./scripts/install.sh --local
+# Or build and install in one step:
+./scripts/install.sh --build
+# Equivalent Makefile targets:
+make install
+make install-build
+```
+
+Installed paths under `~/.local`:
+
+- Binary: `~/.local/bin/spektherum`
+- Desktop launcher: `~/.local/share/applications/spektherum.desktop`
+- Icons: `~/.local/share/icons/hicolor/<size>/apps/spektherum.png` and `scalable/apps/spektherum.svg`
+- Manpage: `~/.local/share/man/man1/spektherum.1`
+- License & attribution docs: `~/.local/share/doc/spektherum/`
+
+### Uninstall
+
+Remove the installed binary, desktop launcher, icons, manpage, and docs (keeps `~/.config/spektherum` preferences by default):
+
+```bash
+./scripts/uninstall.sh
+# Or via curl:
+curl -fsSL https://raw.githubusercontent.com/rpratama-codes/spektherum/main/scripts/uninstall.sh | bash
+```
+
+To also remove saved user preferences (`~/.config/spektherum`):
+
+```bash
+./scripts/uninstall.sh --purge
+```
+
+See [docs/BINARY_NAMING.md](docs/BINARY_NAMING.md) for the full release binary and artifact naming specification.
 
 ## Build & Run
 
@@ -59,7 +115,14 @@ cargo run -- path/to/audio.flac
 cargo run -- path/to/audio.flac output.png 900 600
 ```
 
-## AppImage Packaging (Linux)
+## Release Packaging (Linux)
+
+Bundle a versioned Linux release tarball (`target/release-dist/spektherum-v<version>-linux-<arch>.tar.gz`):
+
+```bash
+make release-tarball        # uses existing target/release/spektherum
+make release-tarball-build  # builds release binary first
+```
 
 Bundle an already-built `target/release/spektherum` into an AppImage:
 
@@ -74,7 +137,7 @@ make appimage-build
 # or: ./scripts/bundle-appimage.sh --build
 ```
 
-The generated AppImage is written to `target/appimage/Spektherum-<version>-<arch>.AppImage` (automatically downloads `appimagetool` into `target/appimage/tools/` if not already installed).
+The generated AppImage is written to `target/appimage/Spektherum-<version>-<arch>.AppImage` (automatically downloads `appimagetool` into `target/appimage/tools/` if not already installed). See [docs/BINARY_NAMING.md](docs/BINARY_NAMING.md) for artifact naming conventions.
 
 ## Keyboard Shortcuts
 
@@ -111,7 +174,8 @@ tests/
 ├── headless_export.rs  # End-to-end headless PNG export tests
 └── samples/            # Audio test fixtures
 data/                   # Linux desktop launcher & hicolor icons (16x16 to 512x512 + scalable SVG)
-scripts/                # AppImage bundling & license generation scripts
+docs/                   # Documentation (screenshots & binary naming specification)
+scripts/                # Release bundling, AppImage bundling, install/uninstall & license scripts
 ```
 
 ## Testing & Linting
