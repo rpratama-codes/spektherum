@@ -120,13 +120,18 @@ jobs:
           test -s /tmp/spektherum-appimage-test.png
           rm -f /tmp/spektherum-appimage-test.png
 
+      - name: Stage release artifacts
+        run: |
+          mkdir -p target/upload
+          cp "target/release-dist/spektherum-v${{ needs.verify.outputs.version }}-linux-${{ matrix.arch }}.tar.gz" target/upload/
+          cp "target/appimage/Spektherum-${{ needs.verify.outputs.version }}-${{ matrix.arch }}.AppImage" target/upload/
+          ls -lh target/upload
+
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
           name: release-linux-${{ matrix.arch }}
-          path: |
-            target/release-dist/spektherum-v${{ needs.verify.outputs.version }}-linux-${{ matrix.arch }}.tar.gz
-            target/appimage/Spektherum-${{ needs.verify.outputs.version }}-${{ matrix.arch }}.AppImage
+          path: target/upload/*
           if-no-files-found: error
 
   publish:
@@ -143,18 +148,21 @@ jobs:
       - name: Download all release artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: release-*
           path: dist
           merge-multiple: true
 
       - name: Generate SHA256SUMS
         run: |
           cd dist
+          ls -lh
           sha256sum spektherum-*.tar.gz Spektherum-*.AppImage > SHA256SUMS
           cat SHA256SUMS
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.verify.outputs.tag }}
         run: |
           EXTRA_FLAGS=()
