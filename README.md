@@ -8,7 +8,7 @@ It is a Rust rewrite inspired by [Spek-X](https://github.com/MikeWang000000/spek
 
 ## Features
 
-- **Real-time acoustic spectrogram**: Streams audio spectrograms with Spectrum, SoX, and Mono color palettes, adjustable dBFS dynamic range, audio channel/stream switching, FFT window sizing, and Hann, Hamming, and Blackman-Harris window functions
+- **Real-time acoustic spectrogram**: Streams audio spectrograms with Spektherum (default), Spectrum, SoX, and Mono color palettes, adjustable dBFS dynamic range, audio channel/stream switching, FFT window sizing, and Hann, Hamming, and Blackman-Harris window functions
 - **Interactive inspection**: Hover crosshair showing live time and frequency coordinates
 - **Broad audio format support**: Inspect FLAC, WAV, MP3, AAC, ALAC, Ogg Vorbis, Opus, APE, WavPack, DTS, AC3, Musepack, WMA, and other formats
 - **File information & inline metadata editor**: Resizable bottom panel showing detailed audio stream and container properties, with inline lossless metadata tag editing and a confirmation warning before saving (`Ctrl+Shift+S`)
@@ -53,7 +53,7 @@ curl -fsSL https://raw.githubusercontent.com/rpratama-codes/spektherum/main/scri
 To install a specific release tag or custom prefix:
 
 ```bash
-./scripts/install.sh --version v1.0.0
+./scripts/install.sh --version v1.1.0
 ./scripts/install.sh --prefix /custom/prefix
 ```
 
