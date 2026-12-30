@@ -1,4 +1,4 @@
-# SPEKTHERUM(1) User's Guide | Version 1.0.0
+# SPEKTHERUM(1) User's Guide | Version 1.1.0
 
 ## NAME
 
