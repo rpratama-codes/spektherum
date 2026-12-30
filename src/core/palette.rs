@@ -3,6 +3,7 @@ use std::f64::consts::PI;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Palette {
     #[default]
+    Spektherum,
     Spectrum,
     Sox,
     Mono,
@@ -11,15 +12,17 @@ pub enum Palette {
 impl Palette {
     pub fn next(self) -> Self {
         match self {
+            Palette::Spektherum => Palette::Spectrum,
             Palette::Spectrum => Palette::Sox,
             Palette::Sox => Palette::Mono,
-            Palette::Mono => Palette::Spectrum,
+            Palette::Mono => Palette::Spektherum,
         }
     }
 
     pub fn prev(self) -> Self {
         match self {
-            Palette::Spectrum => Palette::Mono,
+            Palette::Spektherum => Palette::Mono,
+            Palette::Spectrum => Palette::Spektherum,
             Palette::Sox => Palette::Spectrum,
             Palette::Mono => Palette::Sox,
         }
@@ -27,6 +30,7 @@ impl Palette {
 
     pub fn name(self) -> &'static str {
         match self {
+            Palette::Spektherum => "Spektherum",
             Palette::Spectrum => "Spectrum",
             Palette::Sox => "SoX",
             Palette::Mono => "Mono",
@@ -65,6 +69,42 @@ fn quantize_u16(v: f64) -> u16 {
 #[inline]
 pub fn dither_u16_to_u8(value: u16, x: usize, y: usize) -> u8 {
     quantize_u8_dithered(f64::from(value) / 65_535.0, x, y)
+}
+
+/// Spektherum signature palette derived from the application icon:
+/// pure black floor -> midnight indigo -> electric violet -> azure blue ->
+/// luminous cyan -> mint green -> chartreuse -> golden yellow -> amber orange ->
+/// coral red -> hot magenta-pink peak.
+const SPEKTHERUM_STOPS: &[(f64, [f64; 3])] = &[
+    (0.00, [0.0, 0.0, 0.0]),                               // #000000
+    (0.07, [10.0 / 255.0, 14.0 / 255.0, 38.0 / 255.0]),    // #0a0e26
+    (0.18, [69.0 / 255.0, 61.0 / 255.0, 179.0 / 255.0]),   // #453db3
+    (0.28, [104.0 / 255.0, 82.0 / 255.0, 242.0 / 255.0]),  // #6852f2
+    (0.39, [76.0 / 255.0, 168.0 / 255.0, 253.0 / 255.0]),  // #4ca8fd
+    (0.50, [66.0 / 255.0, 234.0 / 255.0, 1.0]),            // #42eaff
+    (0.61, [104.0 / 255.0, 243.0 / 255.0, 167.0 / 255.0]), // #68f3a7
+    (0.71, [231.0 / 255.0, 248.0 / 255.0, 117.0 / 255.0]), // #e7f875
+    (0.80, [1.0, 206.0 / 255.0, 59.0 / 255.0]),            // #ffce3b
+    (0.88, [1.0, 150.0 / 255.0, 56.0 / 255.0]),            // #ff9638
+    (0.94, [254.0 / 255.0, 88.0 / 255.0, 81.0 / 255.0]),   // #fe5851
+    (1.00, [243.0 / 255.0, 64.0 / 255.0, 137.0 / 255.0]),  // #f34089
+];
+
+fn spektherum_rgb(level: f64) -> [f64; 3] {
+    let t = level.clamp(0.0, 1.0);
+    for window in SPEKTHERUM_STOPS.windows(2) {
+        let (t0, c0) = window[0];
+        let (t1, c1) = window[1];
+        if t <= t1 {
+            let u = if t1 > t0 { (t - t0) / (t1 - t0) } else { 0.0 };
+            return [
+                c0[0] + (c1[0] - c0[0]) * u,
+                c0[1] + (c1[1] - c0[1]) * u,
+                c0[2] + (c1[2] - c0[2]) * u,
+            ];
+        }
+    }
+    SPEKTHERUM_STOPS[SPEKTHERUM_STOPS.len() - 1].1
 }
 
 /// Modified version of Dan Bruton's algorithm:
@@ -131,6 +171,7 @@ fn mono_rgb(level: f64) -> [f64; 3] {
 /// Map a normalized level in `[0.0, 1.0]` to continuous RGB channels in `[0.0, 1.0]`.
 fn palette_rgb(palette: Palette, level: f64) -> [f64; 3] {
     match palette {
+        Palette::Spektherum => spektherum_rgb(level),
         Palette::Spectrum => spectrum_rgb(level),
         Palette::Sox => sox_rgb(level),
         Palette::Mono => mono_rgb(level),
@@ -206,15 +247,24 @@ mod tests {
 
     #[test]
     fn palette_cycling_and_names() {
-        let all = [Palette::Spectrum, Palette::Sox, Palette::Mono];
+        assert_eq!(Palette::default(), Palette::Spektherum);
+
+        let all = [
+            Palette::Spektherum,
+            Palette::Spectrum,
+            Palette::Sox,
+            Palette::Mono,
+        ];
         for p in all {
             assert_eq!(p.next().prev(), p);
             assert_eq!(p.prev().next(), p);
             assert!(!p.name().is_empty());
         }
+        assert_eq!(Palette::Spektherum.next(), Palette::Spectrum);
         assert_eq!(Palette::Spectrum.next(), Palette::Sox);
         assert_eq!(Palette::Sox.next(), Palette::Mono);
-        assert_eq!(Palette::Mono.next(), Palette::Spectrum);
+        assert_eq!(Palette::Mono.next(), Palette::Spektherum);
+        assert_eq!(Palette::Spektherum.name(), "Spektherum");
         assert_eq!(Palette::Spectrum.name(), "Spectrum");
         assert_eq!(Palette::Sox.name(), "SoX");
         assert_eq!(Palette::Mono.name(), "Mono");
@@ -223,7 +273,12 @@ mod tests {
     #[test]
     fn palette_rgba_bounds_and_monotonic_mono() {
         let levels = [-0.5, 0.0, 0.1, 0.25, 0.4, 0.5, 0.75, 0.9, 1.0, 1.5];
-        for p in [Palette::Spectrum, Palette::Sox, Palette::Mono] {
+        for p in [
+            Palette::Spektherum,
+            Palette::Spectrum,
+            Palette::Sox,
+            Palette::Mono,
+        ] {
             for &lvl in &levels {
                 let px = palette_rgba(p, lvl);
                 assert_eq!(px[3], 255, "alpha must be opaque for {p:?} at {lvl}");
@@ -242,6 +297,12 @@ mod tests {
             assert!(px[0] >= prev);
             prev = px[0];
         }
+
+        // Spektherum icon palette endpoints and signature stops
+        assert_eq!(palette_rgba(Palette::Spektherum, 0.0), [0, 0, 0, 255]);
+        assert_eq!(palette_rgba(Palette::Spektherum, 0.50), [66, 234, 255, 255]);
+        assert_eq!(palette_rgba(Palette::Spektherum, 0.80), [255, 206, 59, 255]);
+        assert_eq!(palette_rgba(Palette::Spektherum, 1.0), [243, 64, 137, 255]);
 
         // Spectrum and SoX endpoints
         assert_eq!(palette_rgba(Palette::Spectrum, 0.0), [0, 0, 0, 255]);

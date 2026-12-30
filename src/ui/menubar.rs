@@ -237,6 +237,11 @@ fn view_menu_items<'a>(state: &MenubarState<'a>) -> Element<'a, Message> {
     column![
         menu_section_header("Palette"),
         menu_item(
+            pal_label(Palette::Spektherum),
+            "",
+            Some(Message::SetPalette(Palette::Spektherum)),
+        ),
+        menu_item(
             pal_label(Palette::Spectrum),
             "",
             Some(Message::SetPalette(Palette::Spectrum)),

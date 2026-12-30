@@ -1,7 +1,9 @@
+use std::collections::VecDeque;
 use std::f32::consts::PI;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::time::{Duration, Instant};
 
 use crate::core::audio::{AudioDecoder, AudioInfo, IntervalSpec, probe_audio};
 use crate::core::fft::FftPlan;
@@ -148,16 +150,90 @@ pub enum PipelineEvent {
     Finished,
 }
 
-/// Run the full Spektherum analysis pipeline, calling `on_event` with metadata, batched
-/// spectrogram columns, and completion. Respects `cancel` for immediate abort.
+struct ColumnWork {
+    col: usize,
+    /// Concatenated raw time-domain FFT frames (`num_fft * nfft` samples).
+    frames: Vec<f32>,
+}
+
+struct WorkQueue {
+    state: Mutex<(VecDeque<ColumnWork>, bool)>,
+    not_empty: Condvar,
+    not_full: Condvar,
+    capacity: usize,
+}
+
+impl WorkQueue {
+    fn new(capacity: usize) -> Self {
+        Self {
+            state: Mutex::new((VecDeque::with_capacity(capacity), false)),
+            not_empty: Condvar::new(),
+            not_full: Condvar::new(),
+            capacity: capacity.max(1),
+        }
+    }
+
+    fn push(&self, item: ColumnWork, cancel: &AtomicBool) -> bool {
+        let mut guard = self.state.lock().expect("work queue lock poisoned");
+        while guard.0.len() >= self.capacity && !guard.1 && !cancel.load(Ordering::Relaxed) {
+            guard = self
+                .not_full
+                .wait(guard)
+                .expect("work queue condvar poisoned");
+        }
+        if guard.1 || cancel.load(Ordering::Relaxed) {
+            return false;
+        }
+        guard.0.push_back(item);
+        self.not_empty.notify_one();
+        true
+    }
+
+    fn pop(&self, cancel: &AtomicBool) -> Option<ColumnWork> {
+        let mut guard = self.state.lock().expect("work queue lock poisoned");
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            if let Some(item) = guard.0.pop_front() {
+                self.not_full.notify_one();
+                return Some(item);
+            }
+            if guard.1 {
+                return None;
+            }
+            guard = self
+                .not_empty
+                .wait(guard)
+                .expect("work queue condvar poisoned");
+        }
+    }
+
+    fn close(&self) {
+        let mut guard = self.state.lock().expect("work queue lock poisoned");
+        guard.1 = true;
+        self.not_empty.notify_all();
+        self.not_full.notify_all();
+    }
+}
+
+/// Choose a sensible worker count for multi-core FFT analysis.
+fn worker_count(samples: usize) -> usize {
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
+    cores.min(samples.max(1)).clamp(1, 16)
+}
+
+/// Run the full Spektherum analysis pipeline across available CPU cores, calling `on_event`
+/// with metadata, batched spectrogram columns, and completion. Respects `cancel` for immediate abort.
 pub fn run_pipeline<F>(config: &PipelineConfig, cancel: &Arc<AtomicBool>, mut on_event: F)
 where
     F: FnMut(PipelineEvent),
 {
     let info = probe_audio(&config.path, config.stream);
-    let mut plan = FftPlan::new(config.fft_bits);
-    let nfft = plan.input_size();
-    let bands = plan.output_size();
+    let nfft = 1usize << config.fft_bits;
+    let bands = crate::core::fft::bits_to_bands(config.fft_bits);
 
     let safe_channel = if info.channels > 0 {
         config.channel.min(info.channels - 1)
@@ -200,93 +276,157 @@ where
         .map(|i| config.window_function.coeff(i, &coss, nfft))
         .collect();
 
-    // Circular buffer holding at least the most recent `nfft` frames.
-    let mut ring = vec![0.0f32; nfft];
-    let mut ring_pos = 0usize;
+    let num_workers = worker_count(config.samples);
+    let queue = WorkQueue::new((num_workers * 4).max(16));
+    let (result_tx, result_rx) = mpsc::channel::<(usize, Vec<f32>)>();
+    let target_samples = config.samples;
+    let fft_bits = config.fft_bits;
 
-    let mut output = vec![0.0f32; bands];
-    let mut sample_col = 0usize;
-    let mut frames = 0i64;
-    let mut num_fft = 0i64;
-    let mut acc_error = 0i64;
+    std::thread::scope(|scope| {
+        // Spawn multi-core FFT workers; each owns a reusable FftPlan.
+        for _ in 0..num_workers {
+            let queue_ref = &queue;
+            let window_ref = &window;
+            let cancel_ref = cancel.as_ref();
+            let tx = result_tx.clone();
+            scope.spawn(move || {
+                let mut plan = FftPlan::new(fft_bits);
+                let mut accum = vec![0.0f32; bands];
 
-    let mut chunk = Vec::new();
-    let mut batch: Vec<(usize, Vec<f32>)> = Vec::with_capacity(16);
-    const BATCH_SIZE: usize = 8;
-
-    'outer: while decoder.read_samples(&mut chunk) > 0 {
-        if cancel.load(Ordering::Relaxed) {
-            return;
-        }
-
-        for &val in &chunk {
-            ring[ring_pos] = val;
-            ring_pos += 1;
-            if ring_pos == nfft {
-                ring_pos = 0;
-            }
-            frames += 1;
-
-            let int_full =
-                acc_error < interval.error_base && frames == interval.frames_per_interval;
-            let int_over =
-                acc_error >= interval.error_base && frames == 1 + interval.frames_per_interval;
-
-            if frames % (nfft as i64) == 0 || ((int_full || int_over) && num_fft == 0) {
-                let input = plan.input_mut();
-                // Oldest sample in the ring is at `ring_pos`.
-                let first_len = nfft - ring_pos;
-                for i in 0..first_len {
-                    input[i] = ring[ring_pos + i] * window[i];
-                }
-                for i in 0..ring_pos {
-                    input[first_len + i] = ring[i] * window[first_len + i];
-                }
-
-                plan.execute();
-                num_fft += 1;
-                let fft_out = plan.output();
-                for i in 0..bands {
-                    output[i] += fft_out[i];
-                }
-            }
-
-            if int_full || int_over {
-                if int_over {
-                    acc_error -= interval.error_base;
-                } else {
-                    acc_error += interval.error_per_interval;
-                }
-
-                let inv = 1.0 / (num_fft.max(1) as f32);
-                for v in &mut output {
-                    *v *= inv;
-                }
-
-                if sample_col == config.samples {
-                    break 'outer;
-                }
-
-                batch.push((sample_col, output.clone()));
-                sample_col += 1;
-
-                if batch.len() >= BATCH_SIZE {
-                    if cancel.load(Ordering::Relaxed) {
-                        return;
+                while let Some(job) = queue_ref.pop(cancel_ref) {
+                    if cancel_ref.load(Ordering::Relaxed) {
+                        break;
                     }
-                    on_event(PipelineEvent::Columns(std::mem::take(&mut batch)));
+                    let num_fft = job.frames.len() / nfft;
+                    if num_fft == 0 {
+                        continue;
+                    }
+
+                    accum.fill(0.0);
+                    for frame_idx in 0..num_fft {
+                        let src = &job.frames[frame_idx * nfft..(frame_idx + 1) * nfft];
+                        let input = plan.input_mut();
+                        for i in 0..nfft {
+                            input[i] = src[i] * window_ref[i];
+                        }
+                        plan.execute();
+                        let fft_out = plan.output();
+                        for i in 0..bands {
+                            accum[i] += fft_out[i];
+                        }
+                    }
+
+                    let inv = 1.0 / (num_fft as f32);
+                    let mut col_out = vec![0.0f32; bands];
+                    for i in 0..bands {
+                        col_out[i] = accum[i] * inv;
+                    }
+
+                    if tx.send((job.col, col_out)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(result_tx);
+
+        // Producer thread: stream PCM from ffmpeg, slice windowed ring frames per column,
+        // and enqueue column work packets with bounded backpressure.
+        let queue_ref = &queue;
+        let cancel_ref = cancel.as_ref();
+        scope.spawn(move || {
+            let mut ring = vec![0.0f32; nfft];
+            let mut ring_pos = 0usize;
+            let mut sample_col = 0usize;
+            let mut frames = 0i64;
+            let mut num_fft = 0i64;
+            let mut acc_error = 0i64;
+
+            let expected_ffts = (interval.frames_per_interval / (nfft as i64)).max(1) as usize;
+            let mut col_frames: Vec<f32> = Vec::with_capacity(expected_ffts * nfft);
+            let mut chunk = Vec::new();
+
+            'outer: while decoder.read_samples(&mut chunk) > 0 {
+                if cancel_ref.load(Ordering::Relaxed) {
+                    break;
                 }
 
-                output.fill(0.0);
-                frames = 0;
-                num_fft = 0;
+                for &val in &chunk {
+                    ring[ring_pos] = val;
+                    ring_pos += 1;
+                    if ring_pos == nfft {
+                        ring_pos = 0;
+                    }
+                    frames += 1;
+
+                    let int_full =
+                        acc_error < interval.error_base && frames == interval.frames_per_interval;
+                    let int_over = acc_error >= interval.error_base
+                        && frames == 1 + interval.frames_per_interval;
+
+                    if frames % (nfft as i64) == 0 || ((int_full || int_over) && num_fft == 0) {
+                        // Oldest sample in the ring is at `ring_pos`.
+                        col_frames.extend_from_slice(&ring[ring_pos..]);
+                        col_frames.extend_from_slice(&ring[..ring_pos]);
+                        num_fft += 1;
+                    }
+
+                    if int_full || int_over {
+                        if int_over {
+                            acc_error -= interval.error_base;
+                        } else {
+                            acc_error += interval.error_per_interval;
+                        }
+
+                        if sample_col == target_samples {
+                            break 'outer;
+                        }
+
+                        let packed = std::mem::replace(
+                            &mut col_frames,
+                            Vec::with_capacity(expected_ffts * nfft),
+                        );
+                        let job = ColumnWork {
+                            col: sample_col,
+                            frames: packed,
+                        };
+                        if !queue_ref.push(job, cancel_ref) {
+                            break 'outer;
+                        }
+
+                        sample_col += 1;
+                        frames = 0;
+                        num_fft = 0;
+                    }
+                }
+            }
+
+            queue_ref.close();
+        });
+
+        // Collector on caller thread: batch completed columns so UI receives smooth updates
+        // without thrashing on every few columns.
+        let batch_limit = (target_samples / 24).clamp(16, 64);
+        let flush_interval = Duration::from_millis(32);
+        let mut batch: Vec<(usize, Vec<f32>)> = Vec::with_capacity(batch_limit);
+        let mut last_flush = Instant::now();
+
+        while let Ok(col_result) = result_rx.recv() {
+            if cancel.load(Ordering::Relaxed) {
+                queue.close();
+                break;
+            }
+            batch.push(col_result);
+            if batch.len() >= batch_limit || last_flush.elapsed() >= flush_interval {
+                on_event(PipelineEvent::Columns(std::mem::take(&mut batch)));
+                last_flush = Instant::now();
             }
         }
-    }
 
-    if !batch.is_empty() && !cancel.load(Ordering::Relaxed) {
-        on_event(PipelineEvent::Columns(batch));
-    }
+        if !batch.is_empty() && !cancel.load(Ordering::Relaxed) {
+            on_event(PipelineEvent::Columns(batch));
+        }
+    });
 
     if !cancel.load(Ordering::Relaxed) {
         on_event(PipelineEvent::Finished);
