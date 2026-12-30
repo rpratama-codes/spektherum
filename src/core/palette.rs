@@ -34,9 +34,42 @@ impl Palette {
     }
 }
 
+/// 4x4 ordered Bayer matrix (complement form) providing zero-bias dispersed-dot
+/// thresholds in `(0, 1)` while preserving exact `0.0 -> 0`, `1.0 -> 255`, and
+/// exact 8-bit integer levels without adding speckle noise.
+const BAYER_4X4: [[u8; 4]; 4] = [[15, 7, 13, 5], [3, 11, 1, 9], [12, 4, 14, 6], [0, 8, 2, 10]];
+
+#[inline]
+fn bayer_threshold(x: usize, y: usize) -> f64 {
+    (f64::from(BAYER_4X4[y & 3][x & 3]) + 0.5) / 16.0
+}
+
+#[inline]
+fn quantize_u8(v: f64) -> u8 {
+    (v.clamp(0.0, 1.0) * 255.0 + 0.5).clamp(0.0, 255.0) as u8
+}
+
+#[inline]
+fn quantize_u8_dithered(v: f64, x: usize, y: usize) -> u8 {
+    (v.clamp(0.0, 1.0) * 255.0 + bayer_threshold(x, y))
+        .floor()
+        .clamp(0.0, 255.0) as u8
+}
+
+#[inline]
+fn quantize_u16(v: f64) -> u16 {
+    (v.clamp(0.0, 1.0) * 65_535.0 + 0.5).clamp(0.0, 65_535.0) as u16
+}
+
+/// Convert a 16-bit channel value to 8-bit using lightweight 4x4 Bayer ordered dithering.
+#[inline]
+pub fn dither_u16_to_u8(value: u16, x: usize, y: usize) -> u8 {
+    quantize_u8_dithered(f64::from(value) / 65_535.0, x, y)
+}
+
 /// Modified version of Dan Bruton's algorithm:
 /// http://www.physics.sfasu.edu/astro/color/spectra.html
-fn spectrum(level: f64) -> [u8; 4] {
+fn spectrum_rgb(level: f64) -> [f64; 3] {
     let level = level * 0.6625;
     let (r, g, b) = if (0.0..0.15).contains(&level) {
         ((0.15 - level) / (0.15 + 0.075), 0.0, 1.0)
@@ -57,16 +90,12 @@ fn spectrum(level: f64) -> [u8; 4] {
     if (0.0..0.1).contains(&level) {
         cf = level / 0.1;
     }
-    cf *= 255.0;
 
-    let rr = (r * cf + 0.5).clamp(0.0, 255.0) as u8;
-    let gg = (g * cf + 0.5).clamp(0.0, 255.0) as u8;
-    let bb = (b * cf + 0.5).clamp(0.0, 255.0) as u8;
-    [rr, gg, bb, 255]
+    [r * cf, g * cf, b * cf]
 }
 
 /// The default palette used by SoX and written by Rob Sykes.
-fn sox(level: f64) -> [u8; 4] {
+fn sox_rgb(level: f64) -> [f64; 3] {
     let r = if (0.13..0.73).contains(&level) {
         ((level - 0.13) / 0.60 * PI / 2.0).sin()
     } else if level >= 0.73 {
@@ -91,28 +120,50 @@ fn sox(level: f64) -> [u8; 4] {
         0.0
     };
 
-    let rr = (r * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
-    let gg = (g * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
-    let bb = (b * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
-    [rr, gg, bb, 255]
+    [r, g, b]
 }
 
-fn mono(level: f64) -> [u8; 4] {
-    let v = (level * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
-    [v, v, v, 255]
+fn mono_rgb(level: f64) -> [f64; 3] {
+    let v = level.clamp(0.0, 1.0);
+    [v, v, v]
 }
 
-/// Map a normalized level in `[0.0, 1.0]` to an RGBA pixel.
-pub fn palette_rgba(palette: Palette, level: f64) -> [u8; 4] {
+/// Map a normalized level in `[0.0, 1.0]` to continuous RGB channels in `[0.0, 1.0]`.
+fn palette_rgb(palette: Palette, level: f64) -> [f64; 3] {
     match palette {
-        Palette::Spectrum => spectrum(level),
-        Palette::Sox => sox(level),
-        Palette::Mono => mono(level),
+        Palette::Spectrum => spectrum_rgb(level),
+        Palette::Sox => sox_rgb(level),
+        Palette::Mono => mono_rgb(level),
     }
 }
 
-/// Generate a vertical palette gradient RGBA buffer of dimensions `(width, height)`,
+/// Map a normalized level in `[0.0, 1.0]` to an 8-bit RGBA pixel.
+pub fn palette_rgba(palette: Palette, level: f64) -> [u8; 4] {
+    let [r, g, b] = palette_rgb(palette, level);
+    [quantize_u8(r), quantize_u8(g), quantize_u8(b), 255]
+}
+
+/// Map a normalized level in `[0.0, 1.0]` to an 8-bit RGBA pixel with lightweight
+/// 4x4 Bayer ordered dithering at pixel coordinates `(x, y)`.
+pub fn palette_rgba_dithered(palette: Palette, level: f64, x: usize, y: usize) -> [u8; 4] {
+    let [r, g, b] = palette_rgb(palette, level);
+    [
+        quantize_u8_dithered(r, x, y),
+        quantize_u8_dithered(g, x, y),
+        quantize_u8_dithered(b, x, y),
+        255,
+    ]
+}
+
+/// Map a normalized level in `[0.0, 1.0]` to a 16-bit-per-channel RGBA pixel.
+pub fn palette_rgba16(palette: Palette, level: f64) -> [u16; 4] {
+    let [r, g, b] = palette_rgb(palette, level);
+    [quantize_u16(r), quantize_u16(g), quantize_u16(b), u16::MAX]
+}
+
+/// Generate a vertical 8-bit palette gradient RGBA buffer of dimensions `(width, height)`,
 /// with high levels at the top (`y = 0`) and low levels at the bottom (`y = height - 1`).
+/// Uses vertical ordered dithering so gradients stay smooth while rows remain uniform.
 pub fn build_palette_rgba(palette: Palette, width: u32, height: u32) -> Vec<u8> {
     let mut pixels = vec![0u8; (width * height * 4) as usize];
     if height == 0 || width == 0 {
@@ -120,7 +171,26 @@ pub fn build_palette_rgba(palette: Palette, width: u32, height: u32) -> Vec<u8> 
     }
     for y in 0..height {
         let level = y as f64 / height as f64;
-        let rgba = palette_rgba(palette, level);
+        let row = (height - y - 1) as usize;
+        let rgba = palette_rgba_dithered(palette, level, 0, row);
+        for x in 0..width as usize {
+            let idx = (row * width as usize + x) * 4;
+            pixels[idx..idx + 4].copy_from_slice(&rgba);
+        }
+    }
+    pixels
+}
+
+/// Generate a vertical 16-bit-per-channel palette gradient RGBA buffer of dimensions
+/// `(width, height)`, with high levels at the top (`y = 0`) and low levels at the bottom.
+pub fn build_palette_rgba16(palette: Palette, width: u32, height: u32) -> Vec<u16> {
+    let mut pixels = vec![0u16; (width * height * 4) as usize];
+    if height == 0 || width == 0 {
+        return pixels;
+    }
+    for y in 0..height {
+        let level = y as f64 / height as f64;
+        let rgba = palette_rgba16(palette, level);
         let row = (height - y - 1) as usize;
         for x in 0..width as usize {
             let idx = (row * width as usize + x) * 4;
@@ -200,5 +270,61 @@ mod tests {
         for x in 1..w as usize {
             assert_eq!(&buf[x * 4..x * 4 + 4], &buf[0..4]);
         }
+    }
+
+    #[test]
+    fn palette_rgba16_preserves_high_bit_depth_and_endpoints() {
+        assert_eq!(palette_rgba16(Palette::Mono, 0.0), [0, 0, 0, u16::MAX]);
+        assert_eq!(
+            palette_rgba16(Palette::Mono, 1.0),
+            [u16::MAX, u16::MAX, u16::MAX, u16::MAX]
+        );
+        assert_eq!(palette_rgba16(Palette::Sox, 0.0), [0, 0, 0, u16::MAX]);
+        assert_eq!(
+            palette_rgba16(Palette::Sox, 1.0),
+            [u16::MAX, u16::MAX, u16::MAX, u16::MAX]
+        );
+
+        // Two levels within a single 8-bit step (1/255) remain distinct in 16-bit
+        let a = palette_rgba16(Palette::Mono, 0.5)[0];
+        let b = palette_rgba16(Palette::Mono, 0.5 + 0.001)[0];
+        assert!(b > a, "expected 16-bit palette to resolve sub-8-bit step");
+        assert_ne!(a % 257, 0, "16-bit output should not be 8-bit replicated");
+
+        let buf16 = build_palette_rgba16(Palette::Sox, 4, 32);
+        assert_eq!(buf16.len(), 4 * 32 * 4);
+        assert_eq!(buf16[3], u16::MAX);
+        let bottom_row = 31 * 4 * 4;
+        assert_eq!(&buf16[bottom_row..bottom_row + 4], &[0, 0, 0, u16::MAX]);
+    }
+
+    #[test]
+    fn ordered_dithering_preserves_exact_levels_and_averages_fractional_tones() {
+        // Pure black and pure white must never pick up dither speckle
+        for y in 0..4 {
+            for x in 0..4 {
+                assert_eq!(
+                    palette_rgba_dithered(Palette::Mono, 0.0, x, y),
+                    [0, 0, 0, 255]
+                );
+                assert_eq!(
+                    palette_rgba_dithered(Palette::Mono, 1.0, x, y),
+                    [255, 255, 255, 255]
+                );
+                assert_eq!(dither_u16_to_u8(0, x, y), 0);
+                assert_eq!(dither_u16_to_u8(u16::MAX, x, y), 255);
+            }
+        }
+
+        // Halfway level (0.5 -> 127.5) averages cleanly across a 4x4 Bayer tile
+        let mut sum = 0u32;
+        for y in 0..4 {
+            for x in 0..4 {
+                let v = palette_rgba_dithered(Palette::Mono, 0.5, x, y)[0];
+                assert!(v == 127 || v == 128);
+                sum += u32::from(v);
+            }
+        }
+        assert_eq!(sum, 8 * 127 + 8 * 128);
     }
 }
