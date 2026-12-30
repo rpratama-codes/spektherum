@@ -338,18 +338,55 @@ fn read_fc_match_family(pattern: &str) -> Option<String> {
     }
 }
 
+fn is_kde_desktop() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP")
+        .map(|v| v.to_ascii_lowercase().contains("kde"))
+        .unwrap_or(false)
+}
+
+fn is_gnome_like_desktop() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP")
+        .map(|v| {
+            let lower = v.to_ascii_lowercase();
+            lower.contains("gnome")
+                || lower.contains("unity")
+                || lower.contains("cinnamon")
+                || lower.contains("pantheon")
+                || lower.contains("budgie")
+        })
+        .unwrap_or(false)
+}
+
 /// Detects the current OS desktop UI theme font family across GNOME, GTK, KDE, and fontconfig.
+/// Avoids spawning `gsettings` on non-GNOME desktops (e.g. KDE/wlroots) to keep startup fast.
 pub fn detect_os_ui_font_family() -> Option<String> {
-    read_gsettings_font("font-name")
-        .or_else(read_gtk_ini_font)
+    if is_kde_desktop() {
+        return read_kde_font("font")
+            .or_else(read_gtk_ini_font)
+            .or_else(|| read_fc_match_family("sans-serif"));
+    }
+    if is_gnome_like_desktop() {
+        return read_gsettings_font("font-name")
+            .or_else(read_gtk_ini_font)
+            .or_else(|| read_fc_match_family("sans-serif"));
+    }
+    read_gtk_ini_font()
         .or_else(|| read_kde_font("font"))
+        .or_else(|| read_gsettings_font("font-name"))
         .or_else(|| read_fc_match_family("sans-serif"))
 }
 
 /// Detects the current OS desktop monospace theme font family across GNOME, KDE, and fontconfig.
 pub fn detect_os_mono_font_family() -> Option<String> {
-    read_gsettings_font("monospace-font-name")
-        .or_else(|| read_kde_font("fixed"))
+    if is_kde_desktop() {
+        return read_kde_font("fixed").or_else(|| read_fc_match_family("monospace"));
+    }
+    if is_gnome_like_desktop() {
+        return read_gsettings_font("monospace-font-name")
+            .or_else(|| read_fc_match_family("monospace"));
+    }
+    read_kde_font("fixed")
+        .or_else(|| read_gsettings_font("monospace-font-name"))
         .or_else(|| read_fc_match_family("monospace"))
 }
 
