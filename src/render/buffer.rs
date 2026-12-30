@@ -1,4 +1,4 @@
-use crate::core::palette::{Palette, palette_rgba};
+use crate::core::palette::{Palette, palette_rgba_dithered, palette_rgba16};
 
 /// Holds the raw dB spectrogram matrix and its RGBA pixel representation.
 #[derive(Debug, Clone)]
@@ -59,15 +59,15 @@ impl SpectrogramBuffer {
         for (y, &val) in bands.iter().enumerate() {
             let clamped = (val as f64).clamp(lr, ur);
             let level = (clamped - lr) / range;
-            let color = palette_rgba(palette, level);
             let row = self.height - y - 1;
+            let color = palette_rgba_dithered(palette, level, col, row);
             let idx = (row * self.width + col) * 4;
             self.rgba[idx..idx + 4].copy_from_slice(&color);
         }
         self.has_data = true;
     }
 
-    /// Re-render RGBA pixels from cached dB values (instant palette / dB range change).
+    /// Re-render 8-bit dithered RGBA pixels from cached dB values (instant palette / dB range change).
     pub fn recolor(&mut self, palette: Palette, lrange: i32, urange: i32) {
         if self.width == 0 || self.height == 0 {
             return;
@@ -80,18 +80,50 @@ impl SpectrogramBuffer {
             let col_offset = col * self.height;
             for y in 0..self.height {
                 let val = self.values[col_offset + y];
+                let row = self.height - y - 1;
                 let color = if val.is_infinite() && val.is_sign_negative() {
                     [0, 0, 0, 255]
                 } else {
                     let clamped = (val as f64).clamp(lr, ur);
                     let level = (clamped - lr) / range;
-                    palette_rgba(palette, level)
+                    palette_rgba_dithered(palette, level, col, row)
                 };
-                let row = self.height - y - 1;
                 let idx = (row * self.width + col) * 4;
                 self.rgba[idx..idx + 4].copy_from_slice(&color);
             }
         }
+    }
+
+    /// Render the cached dB spectrogram directly into a 16-bit-per-channel RGBA buffer
+    /// (`width * height * 4`, row-major top-down) for high-precision PNG export.
+    pub fn to_rgba16(&self, palette: Palette, lrange: i32, urange: i32) -> Vec<u16> {
+        let len = self.width * self.height;
+        let mut rgba = vec![0u16; len * 4];
+        if len == 0 {
+            return rgba;
+        }
+
+        let range = (urange - lrange).max(1) as f64;
+        let ur = urange as f64;
+        let lr = lrange as f64;
+
+        for col in 0..self.width {
+            let col_offset = col * self.height;
+            for y in 0..self.height {
+                let val = self.values[col_offset + y];
+                let color = if val.is_infinite() && val.is_sign_negative() {
+                    [0, 0, 0, u16::MAX]
+                } else {
+                    let clamped = (val as f64).clamp(lr, ur);
+                    let level = (clamped - lr) / range;
+                    palette_rgba16(palette, level)
+                };
+                let row = self.height - y - 1;
+                let idx = (row * self.width + col) * 4;
+                rgba[idx..idx + 4].copy_from_slice(&color);
+            }
+        }
+        rgba
     }
 }
 
@@ -171,5 +203,27 @@ mod tests {
         assert_eq!(bot_col0, &[0, 0, 0, 255]);
         // Unpopulated -inf column stays black
         assert_eq!(top_col1, &[0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn to_rgba16_preserves_high_bit_depth_and_unpopulated_pixels() {
+        let mut buf = SpectrogramBuffer::new(2, 2);
+        // Two closely spaced dB levels that would quantize to the same 8-bit value
+        buf.set_column(0, &[-60.0, -59.9], Palette::Mono, -120, 0);
+
+        let rgba16 = buf.to_rgba16(Palette::Mono, -120, 0);
+        assert_eq!(rgba16.len(), 2 * 2 * 4);
+
+        let px = |row: usize, col: usize| -> [u16; 4] {
+            let idx = (row * buf.width + col) * 4;
+            rgba16[idx..idx + 4].try_into().unwrap()
+        };
+
+        // Top row (band 1 = -59.9 dB) is strictly brighter than bottom row (band 0 = -60.0 dB) in 16-bit
+        assert!(px(0, 0)[0] > px(1, 0)[0]);
+        assert_eq!(px(0, 0)[3], u16::MAX);
+        // Unpopulated column 1 stays opaque 16-bit black
+        assert_eq!(px(0, 1), [0, 0, 0, u16::MAX]);
+        assert_eq!(px(1, 1), [0, 0, 0, u16::MAX]);
     }
 }
