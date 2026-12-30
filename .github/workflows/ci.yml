@@ -10,8 +10,16 @@ env:
 
 jobs:
   test-and-build-linux:
-    name: Test & Build (Ubuntu Latest)
-    runs-on: ubuntu-latest
+    name: Test & Build Linux (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
     steps:
       - name: Check out repository
         uses: actions/checkout@v4

@@ -60,9 +60,8 @@ jobs:
         include:
           - runner: ubuntu-24.04
             arch: x86_64
-          # ARM64 build disabled for now:
-          # - runner: ubuntu-24.04-arm
-          #   arch: aarch64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
     steps:
       - name: Check out repository
         uses: actions/checkout@v4

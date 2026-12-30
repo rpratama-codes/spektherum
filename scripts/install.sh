@@ -36,7 +36,7 @@ Options:
   --build           Build with 'cargo build --release --locked' first (implies --local)
   --bin PATH        Path to compiled spektherum binary (used with --local)
   --archive PATH    Install from a local release tarball (.tar.gz)
-  --version TAG     Download a specific GitHub release tag (e.g., v1.0.0) instead of latest
+  --version TAG     Download a specific GitHub release tag (e.g., v1.1.0) instead of latest
   --prefix DIR      Installation prefix (default: ~/.local)
   --repo OWNER/REPO GitHub repository to download from (default: ${REPO})
   --no-verify       Skip SHA-256 checksum verification when downloading from GitHub
@@ -53,7 +53,7 @@ Examples:
   ./scripts/install.sh --build
 
   # Install a specific GitHub release version
-  ./scripts/install.sh --version v1.0.0
+  ./scripts/install.sh --version v1.1.0
 EOF
 }
 
@@ -132,12 +132,10 @@ detect_arch() {
             echo "x86_64"
             ;;
         aarch64|arm64)
-            echo "Error: prebuilt GitHub releases are currently published for Linux x86_64 only." >&2
-            echo "       On aarch64/arm64, build and install from source with: ./scripts/install.sh --build" >&2
-            exit 1
+            echo "aarch64"
             ;;
         *)
-            echo "Error: unsupported CPU architecture '${arch}' (supported prebuilt release arch: x86_64)." >&2
+            echo "Error: unsupported CPU architecture '${arch}' (supported: x86_64, aarch64)." >&2
             exit 1
             ;;
     esac
