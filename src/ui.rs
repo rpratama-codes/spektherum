@@ -2,6 +2,7 @@ pub mod app;
 pub mod canvas;
 pub mod context_menu;
 pub mod dialogs;
+pub mod gpu_spectrogram;
 pub mod info_panel;
 pub mod input;
 pub mod menubar;

@@ -2,11 +2,11 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::SinkExt;
 use iced::keyboard::{self, Key};
-use iced::widget::{Space, canvas, column, container, image, mouse_area, operation, stack};
+use iced::widget::{Space, canvas, column, container, image, mouse_area, operation, shader, stack};
 use iced::{
     Background, Border, Color, Element, Length, Size, Subscription, Task, Theme, clipboard, event,
     window,
@@ -24,6 +24,7 @@ use crate::core::pipeline::{
     DEFAULT_FFT_BITS, DEFAULT_LRANGE, DEFAULT_URANGE, MAX_FFT_BITS, MAX_RANGE, MIN_FFT_BITS,
     MIN_RANGE, PipelineConfig, PipelineEvent, PipelineMeta, WindowFunction, run_pipeline,
 };
+use crate::render::gpu;
 use crate::render::ruler::{LPAD, RPAD, RULER};
 use crate::render::{ExportImageFormat, RenderParams, SpectrogramBuffer, save_image};
 use crate::ui::canvas::SpectrogramCanvas;
@@ -32,6 +33,7 @@ use crate::ui::dialogs::{
     ExportDialogState, MAX_EXPORT_DIMENSION, MIN_EXPORT_DIMENSION, about_dialog,
     confirm_save_metadata_dialog, dialog_window_spec, preferences_dialog, save_spectrogram_dialog,
 };
+use crate::ui::gpu_spectrogram::GpuSpectrogram;
 use crate::ui::info_panel::{
     DEFAULT_INFO_PANEL_HEIGHT, EditableTag, SPLITTER_HEIGHT, clamp_info_panel_height,
     file_info_panel, format_all_file_info, resize_splitter,
@@ -60,6 +62,19 @@ fn load_app_icon() -> Option<window::Icon> {
     window::icon::from_file_data(ICON_PNG, Some(::image::ImageFormat::Png)).ok()
 }
 
+#[cfg(target_os = "linux")]
+fn platform_window_settings() -> window::settings::PlatformSpecific {
+    window::settings::PlatformSpecific {
+        application_id: "spektherum".to_string(),
+        ..Default::default()
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn platform_window_settings() -> window::settings::PlatformSpecific {
+    window::settings::PlatformSpecific::default()
+}
+
 /// Launch the multi-window Iced GUI application.
 pub fn run(config: LaunchConfig) -> iced::Result {
     let width = config.width;
@@ -80,9 +95,14 @@ pub fn run(config: LaunchConfig) -> iced::Result {
     .title(SpektherumApp::title)
     .theme(SpektherumApp::theme)
     .default_font(typography::font_regular())
+    .antialiasing(true)
     .subscription(SpektherumApp::subscription)
     .run()
 }
+
+/// Minimum interval between progressive spectrogram texture uploads while streaming.
+/// Prevents cloning multi-megabyte RGBA buffers on every column batch when maximized.
+const SPEC_REFRESH_INTERVAL: Duration = Duration::from_millis(50);
 
 pub struct SpektherumApp {
     prefs: Preferences,
@@ -113,7 +133,12 @@ pub struct SpektherumApp {
     export_dialog: ExportDialogState,
     is_exporting_image: bool,
     buffer: SpectrogramBuffer,
+    use_gpu_realtime: bool,
+    gpu_values: Arc<Vec<f32>>,
+    gpu_values_rev: u64,
     spec_handle: Option<image::Handle>,
+    last_spec_refresh: Option<Instant>,
+    canvas_cache: canvas::Cache,
     palette_handle: image::Handle,
     icon_handle: image::Handle,
 
@@ -162,6 +187,7 @@ impl SpektherumApp {
             min_size: Some(Size::new(440.0, 320.0)),
             icon: load_app_icon(),
             exit_on_close_request: false,
+            platform_specific: platform_window_settings(),
             ..window::Settings::default()
         });
 
@@ -191,7 +217,12 @@ impl SpektherumApp {
             export_dialog,
             is_exporting_image: false,
             buffer: SpectrogramBuffer::empty(),
+            use_gpu_realtime: gpu::is_hardware_gpu_available(),
+            gpu_values: Arc::new(Vec::new()),
+            gpu_values_rev: 0,
             spec_handle: None,
+            last_spec_refresh: None,
+            canvas_cache: canvas::Cache::new(),
             palette_handle,
             icon_handle,
             is_loading: false,
@@ -263,6 +294,7 @@ impl SpektherumApp {
             position: window::Position::Centered,
             icon: load_app_icon(),
             exit_on_close_request: false,
+            platform_specific: platform_window_settings(),
             ..window::Settings::default()
         });
 
@@ -326,7 +358,9 @@ impl SpektherumApp {
     }
 
     fn can_save_spectrogram(&self) -> bool {
-        self.has_valid_file() && self.buffer.has_data && self.spec_handle.is_some()
+        self.has_valid_file()
+            && self.buffer.has_data
+            && (self.use_gpu_realtime || self.spec_handle.is_some())
     }
 
     fn metadata_dirty(&self) -> bool {
@@ -520,13 +554,25 @@ impl SpektherumApp {
 
         if samples == 0 {
             self.buffer = SpectrogramBuffer::empty();
+            self.gpu_values = Arc::new(Vec::new());
+            self.gpu_values_rev = self.gpu_values_rev.wrapping_add(1);
             self.spec_handle = None;
+            self.last_spec_refresh = None;
+            self.canvas_cache.clear();
             return Task::none();
         }
 
         let bands = bits_to_bands(self.fft_bits);
-        self.buffer = SpectrogramBuffer::new(samples, bands);
+        self.buffer = if self.use_gpu_realtime {
+            SpectrogramBuffer::new_values_only(samples, bands)
+        } else {
+            SpectrogramBuffer::new(samples, bands)
+        };
+        self.gpu_values = Arc::new(Vec::new());
+        self.gpu_values_rev = self.gpu_values_rev.wrapping_add(1);
         self.spec_handle = None;
+        self.last_spec_refresh = None;
+        self.canvas_cache.clear();
         self.is_loading = true;
 
         self.job_id += 1;
@@ -566,18 +612,29 @@ impl SpektherumApp {
 
     fn refresh_spec_handle(&mut self) {
         if self.buffer.width > 0 && self.buffer.height > 0 && self.buffer.has_data {
-            self.spec_handle = Some(image::Handle::from_rgba(
-                self.buffer.width as u32,
-                self.buffer.height as u32,
-                self.buffer.rgba.clone(),
-            ));
+            if self.use_gpu_realtime {
+                self.gpu_values = Arc::new(self.buffer.values.clone());
+                self.gpu_values_rev = self.gpu_values_rev.wrapping_add(1);
+                self.last_spec_refresh = Some(Instant::now());
+            } else {
+                self.spec_handle = Some(image::Handle::from_rgba(
+                    self.buffer.width as u32,
+                    self.buffer.height as u32,
+                    self.buffer.rgba.clone(),
+                ));
+                self.last_spec_refresh = Some(Instant::now());
+                self.canvas_cache.clear();
+            }
         }
     }
 
     fn recolor_spectrogram(&mut self) {
         self.palette_handle = make_palette_handle(self.palette, self.fft_bits);
-        self.buffer.recolor(self.palette, self.lrange, self.urange);
-        self.refresh_spec_handle();
+        self.canvas_cache.clear();
+        if !self.use_gpu_realtime {
+            self.buffer.recolor(self.palette, self.lrange, self.urange);
+            self.refresh_spec_handle();
+        }
     }
 
     fn display_title(&self) -> String {
@@ -870,10 +927,12 @@ impl SpektherumApp {
             Message::ToggleHideFullPath(val) => {
                 self.prefs.hide_full_path = val;
                 self.prefs.save();
+                self.canvas_cache.clear();
             }
             Message::ToggleShowDetailedDesc(val) => {
                 self.prefs.show_detailed_description = val;
                 self.prefs.save();
+                self.canvas_cache.clear();
             }
             Message::PrefExportDirChanged(val) => {
                 self.set_editable_field_recorded(EditableField::PrefExportDirectory, val);
@@ -1261,6 +1320,7 @@ impl SpektherumApp {
                 if next != self.fft_bits {
                     self.fft_bits = next;
                     self.palette_handle = make_palette_handle(self.palette, self.fft_bits);
+                    self.canvas_cache.clear();
                     return self.start_analysis();
                 }
             }
@@ -1270,6 +1330,7 @@ impl SpektherumApp {
                 if next != self.fft_bits {
                     self.fft_bits = next;
                     self.palette_handle = make_palette_handle(self.palette, self.fft_bits);
+                    self.canvas_cache.clear();
                     return self.start_analysis();
                 }
             }
@@ -1478,22 +1539,36 @@ impl SpektherumApp {
                             self.sync_tags_from_info(&meta.info);
                         }
                         self.meta = Some(*meta);
+                        self.canvas_cache.clear();
                     }
                     PipelineEvent::Columns(cols) => {
-                        for (col_idx, values) in cols {
-                            self.buffer.set_column(
-                                col_idx,
-                                &values,
-                                self.palette,
-                                self.lrange,
-                                self.urange,
-                            );
+                        if self.use_gpu_realtime {
+                            for (col_idx, values) in cols {
+                                self.buffer.set_column_values(col_idx, &values);
+                            }
+                        } else {
+                            for (col_idx, values) in cols {
+                                self.buffer.set_column(
+                                    col_idx,
+                                    &values,
+                                    self.palette,
+                                    self.lrange,
+                                    self.urange,
+                                );
+                            }
                         }
-                        self.refresh_spec_handle();
+                        let should_refresh = self
+                            .last_spec_refresh
+                            .is_none_or(|t| t.elapsed() >= SPEC_REFRESH_INTERVAL)
+                            || (!self.use_gpu_realtime && self.spec_handle.is_none());
+                        if should_refresh {
+                            self.refresh_spec_handle();
+                        }
                     }
                     PipelineEvent::Finished => {
                         self.is_loading = false;
                         self.cancel_flag = None;
+                        self.canvas_cache.clear();
                         self.refresh_spec_handle();
                     }
                 }
@@ -1590,7 +1665,9 @@ impl SpektherumApp {
         let sample_rate = self.meta.as_ref().map(|m| m.info.sample_rate).unwrap_or(0);
 
         let spec_canvas_raw = canvas(SpectrogramCanvas {
+            cache: &self.canvas_cache,
             spec_handle: self.spec_handle.as_ref(),
+            gpu_active: self.use_gpu_realtime,
             palette_handle: &self.palette_handle,
             has_file: self.path.is_some(),
             title: title.clone(),
@@ -1604,6 +1681,27 @@ impl SpektherumApp {
         .width(Length::Fill)
         .height(Length::Fill);
 
+        let spec_layer: Element<'_, Message> = if self.use_gpu_realtime {
+            let gpu_layer = shader(GpuSpectrogram {
+                values: Arc::clone(&self.gpu_values),
+                values_rev: self.gpu_values_rev,
+                src_w: self.buffer.width as u32,
+                src_h: self.buffer.height as u32,
+                has_data: self.buffer.has_data,
+                palette: self.palette,
+                lrange: self.lrange,
+                urange: self.urange,
+            })
+            .width(Length::Fill)
+            .height(Length::Fill);
+            stack![gpu_layer, spec_canvas_raw]
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
+        } else {
+            spec_canvas_raw.into()
+        };
+
         let spec_canvas: Element<'_, Message> = if let Some(path) = &self.path {
             let file_path = path.display().to_string();
             let file_name = path
@@ -1611,7 +1709,7 @@ impl SpektherumApp {
                 .and_then(|n| n.to_str())
                 .map(ToString::to_string)
                 .unwrap_or_else(|| file_path.clone());
-            mouse_area(spec_canvas_raw)
+            mouse_area(spec_layer)
                 .on_right_press(Message::OpenTextContextMenu(TextContextTarget::Canvas {
                     file_path,
                     file_name,
@@ -1619,7 +1717,7 @@ impl SpektherumApp {
                 }))
                 .into()
         } else {
-            mouse_area(spec_canvas_raw)
+            mouse_area(spec_layer)
                 .on_double_click(Message::CanvasDoubleClicked)
                 .into()
         };
@@ -1762,11 +1860,11 @@ mod tests {
     #[test]
     fn palette_and_db_range_clamping() {
         let mut app = boot_app();
-        assert_eq!(app.palette, Palette::Spectrum);
+        assert_eq!(app.palette, Palette::Spektherum);
         let _ = app.update(Message::NextPalette);
-        assert_eq!(app.palette, Palette::Sox);
-        let _ = app.update(Message::PrevPalette);
         assert_eq!(app.palette, Palette::Spectrum);
+        let _ = app.update(Message::PrevPalette);
+        assert_eq!(app.palette, Palette::Spektherum);
 
         // Upper range cannot exceed MAX_RANGE (0)
         assert_eq!(app.urange, DEFAULT_URANGE);
@@ -1858,17 +1956,27 @@ mod tests {
             PipelineEvent::Columns(vec![(0, vec![-120.0, -60.0, 0.0])]),
         ));
         assert!(app.buffer.has_data);
+        if app.use_gpu_realtime {
+            assert!(app.gpu_values_rev > 0);
+            assert_eq!(app.gpu_values.len(), 12);
+        } else {
+            assert!(app.spec_handle.is_some());
+        }
+
+        // Verify CPU fallback path populates `spec_handle` cleanly when GPU is unavailable
+        app.use_gpu_realtime = false;
+        app.recolor_spectrogram();
         assert!(app.spec_handle.is_some());
 
         let _ = app.update(Message::PipelineUpdate(5, PipelineEvent::Finished));
         assert!(!app.is_loading);
 
-        // Verify display_title respects hide_full_path
+        // Verify display_title respects hide_full_path (defaults to filename only)
         app.path = Some(PathBuf::from("/music/demo.flac"));
         assert_eq!(app.title(app.main_window), "Spektherum - demo.flac");
-        assert_eq!(app.display_title(), "/music/demo.flac");
-        app.prefs.hide_full_path = true;
         assert_eq!(app.display_title(), "demo.flac");
+        app.prefs.hide_full_path = false;
+        assert_eq!(app.display_title(), "/music/demo.flac");
     }
 
     #[test]

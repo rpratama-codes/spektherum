@@ -456,6 +456,7 @@ pub fn save_spectrogram_dialog<'a>(
 pub fn about_dialog<'a>(icon_handle: &image::Handle) -> Element<'a, Message> {
     let title_text = format!("{PACKAGE_NAME} {PACKAGE_VERSION}");
     let subtitle_text = "Spektherum - Acoustic Spectrum Analyser (Rust + Iced)";
+    let renderer_text = format!("Renderer: {}", crate::render::gpu::renderer_description());
     let copyright_text = "Copyright (c) 2026 rpratama-codes.\nDerived from Spek-X (Mike Wang) and Spek (Alexander Kojevnikov).";
 
     let header = row![
@@ -465,6 +466,10 @@ pub fn about_dialog<'a>(icon_handle: &image::Handle) -> Element<'a, Message> {
             copyable_text(
                 typography::panel_heading(subtitle_text).color(typography::COLOR_PARAGRAPH),
                 subtitle_text,
+            ),
+            copyable_text(
+                typography::caption(renderer_text.clone()).color(typography::COLOR_ACCENT),
+                renderer_text,
             ),
         ]
         .spacing(3),
@@ -478,7 +483,7 @@ Shortcuts:
   Ctrl+Shift+S     Save edited metadata
   Ctrl+E           Preferences
   F1 / Shift+F1    Online manual / About
-  p / P            Cycle palette (Spectrum, SoX, Mono)
+  p / P            Cycle palette (Spektherum, Spectrum, SoX, Mono)
   f / F            Cycle window (Hann, Hamming, Blackman-Harris)
   w / W            Increase / decrease FFT window size
   l / L, u / U     Adjust lower / upper dBFS dynamic range

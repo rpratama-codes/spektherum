@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use crate::render::ExportImageFormat;
 
-pub const DEFAULT_WIDTH: u32 = 640;
-pub const DEFAULT_HEIGHT: u32 = 480;
+pub const DEFAULT_WIDTH: u32 = 800;
+pub const DEFAULT_HEIGHT: u32 = 600;
 pub const DEFAULT_EXPORT_NAME_TEMPLATE: &str = "{stem}";
 
 #[derive(Debug, Clone)]
@@ -28,8 +28,8 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             language: String::new(),
-            hide_full_path: false,
-            show_detailed_description: false,
+            hide_full_path: true,
+            show_detailed_description: true,
             window_width: DEFAULT_WIDTH,
             window_height: DEFAULT_HEIGHT,
             export_dir: String::new(),
@@ -405,7 +405,15 @@ foo = bar
     #[test]
     fn export_preferences_roundtrip_and_fallback_to_documents() {
         let defaults = Preferences::default();
+        assert!(defaults.hide_full_path);
+        assert!(defaults.show_detailed_description);
+        assert_eq!(defaults.window_width, 800);
+        assert_eq!(defaults.window_height, 600);
         assert_eq!(defaults.resolved_export_dir(), default_documents_dir());
+
+        let disabled = Preferences::parse_ini("[general]\nhidepath=0\nshowdetails=0\n");
+        assert!(!disabled.hide_full_path);
+        assert!(!disabled.show_detailed_description);
 
         let ini = "[general]\nexportdir=/tmp/spectrograms\nexportname={artist} - {title}_{width}x{height}\nexportformat=webp\n";
         let parsed = Preferences::parse_ini(ini);

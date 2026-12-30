@@ -2,17 +2,20 @@ use iced::alignment;
 use iced::mouse;
 use iced::widget::canvas::{self, Geometry, Path, Stroke, Text};
 use iced::widget::image::Handle;
+use iced::widget::text::Shaping;
 use iced::{Color, Point, Rectangle, Renderer, Size, Theme};
 
 use crate::render::ruler::{
-    BPAD, GAP, LPAD, RPAD, RULER, TICK_GAP, TICK_LEN, TPAD, density_ruler_spec, freq_ruler_spec,
-    time_ruler_spec,
+    BPAD, GAP, LPAD, RPAD, RULER, SPEC_FONT_LARGE, SPEC_FONT_NORMAL, SPEC_FONT_SMALL, TICK_GAP,
+    TICK_LEN, TPAD, density_ruler_spec, freq_ruler_spec, time_ruler_spec,
 };
 use crate::ui::typography;
 use crate::{PACKAGE_NAME, PACKAGE_VERSION};
 
 pub struct SpectrogramCanvas<'a> {
+    pub cache: &'a canvas::Cache,
     pub spec_handle: Option<&'a Handle>,
+    pub gpu_active: bool,
     pub palette_handle: &'a Handle,
     pub has_file: bool,
     pub title: String,
@@ -24,9 +27,20 @@ pub struct SpectrogramCanvas<'a> {
     pub is_loading: bool,
 }
 
-const FONT_NORMAL_SIZE: f32 = typography::SIZE_MENU;
-const FONT_LARGE_SIZE: f32 = typography::SIZE_HEADING;
-const FONT_SMALL_SIZE: f32 = typography::SIZE_CAPTION;
+const FONT_NORMAL_SIZE: f32 = SPEC_FONT_NORMAL;
+const FONT_LARGE_SIZE: f32 = SPEC_FONT_LARGE;
+const FONT_SMALL_SIZE: f32 = SPEC_FONT_SMALL;
+const FONT_BADGE_SIZE: f32 = SPEC_FONT_SMALL;
+
+#[inline]
+fn snap_point(x: f32, y: f32) -> Point {
+    Point::new(x.round(), y.round())
+}
+
+#[inline]
+fn snap_stroke_coord(v: f32) -> f32 {
+    v.round() + 0.5
+}
 
 /// Approximate character width trim for canvas display text so long paths
 /// never collide with the Spektherum version badge.
@@ -64,146 +78,228 @@ impl<'a, Message> canvas::Program<Message> for SpectrogramCanvas<'a> {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
-        let mut frame = canvas::Frame::new(renderer, bounds.size());
         let w = bounds.width;
         let h = bounds.height;
-
-        // Pure black background
-        frame.fill_rectangle(Point::ORIGIN, bounds.size(), Color::BLACK);
-
         let spec_w = w - LPAD - RPAD;
         let spec_h = h - TPAD - BPAD;
 
-        let normal_h = FONT_NORMAL_SIZE * 1.25;
-        let large_h = FONT_LARGE_SIZE * 1.25;
-        let small_h = FONT_SMALL_SIZE * 1.25;
-
-        let ui_regular = typography::font_regular();
-        let ui_bold = typography::font_bold();
-        let ui_mono = typography::font_mono();
-
-        // Top-right Spektherum version badge (stacked so name and version never overlap)
-        let badge_x = w - RPAD + GAP;
-        frame.fill_text(Text {
-            content: PACKAGE_NAME.to_string(),
-            position: Point::new(badge_x, TPAD - GAP - small_h - normal_h - 2.0),
-            color: Color::WHITE,
-            size: FONT_NORMAL_SIZE.into(),
-            font: ui_bold,
-            ..Text::default()
-        });
-        frame.fill_text(Text {
-            content: PACKAGE_VERSION.to_string(),
-            position: Point::new(badge_x, TPAD - GAP - small_h),
-            color: Color::from_rgb(0.85, 0.85, 0.85),
-            size: FONT_SMALL_SIZE.into(),
-            font: ui_regular,
-            ..Text::default()
-        });
-
-        let white_stroke = Stroke::default().with_color(Color::WHITE).with_width(1.0);
-
-        if spec_w > 1.0 && spec_h > 1.0 {
-            let spec_rect = Rectangle::new(Point::new(LPAD, TPAD), Size::new(spec_w, spec_h));
-
-            // Draw spectrogram image
-            if let Some(handle) = self.spec_handle {
-                frame.draw_image(spec_rect, handle);
-            } else if !self.has_file {
-                frame.fill_text(Text {
-                    content: "Drop an audio file here, double-click, or press Ctrl+O to open"
-                        .to_string(),
-                    position: Point::new(LPAD + spec_w / 2.0, TPAD + spec_h / 2.0),
-                    color: typography::COLOR_MUTED,
-                    size: typography::SIZE_HEADING.into(),
-                    font: ui_regular,
-                    align_x: iced::widget::text::Alignment::Center,
-                    align_y: alignment::Vertical::Center,
-                    ..Text::default()
-                });
+        let static_layer = self.cache.draw(renderer, bounds.size(), |frame| {
+            // Pure black background; when the GPU shader layer sits beneath this canvas,
+            // leave the spectrogram plot interior transparent so the GPU output shows through.
+            if self.gpu_active && spec_w > 1.0 && spec_h > 1.0 {
+                frame.fill_rectangle(Point::ORIGIN, Size::new(w, TPAD), Color::BLACK);
+                frame.fill_rectangle(
+                    Point::new(0.0, TPAD + spec_h),
+                    Size::new(w, (h - (TPAD + spec_h)).max(0.0)),
+                    Color::BLACK,
+                );
+                frame.fill_rectangle(Point::new(0.0, TPAD), Size::new(LPAD, spec_h), Color::BLACK);
+                frame.fill_rectangle(
+                    Point::new(LPAD + spec_w, TPAD),
+                    Size::new((w - (LPAD + spec_w)).max(0.0), spec_h),
+                    Color::BLACK,
+                );
+            } else {
+                frame.fill_rectangle(Point::ORIGIN, bounds.size(), Color::BLACK);
             }
 
-            // Title (filename or full path)
-            if !self.title.is_empty() {
-                let trimmed = trim_display_text(&self.title, spec_w, 7.6, false);
-                frame.fill_text(Text {
-                    content: trimmed,
-                    position: Point::new(LPAD, TPAD - 2.0 * GAP - normal_h - large_h),
-                    color: Color::WHITE,
-                    size: FONT_LARGE_SIZE.into(),
-                    font: ui_bold,
-                    ..Text::default()
-                });
-            }
+            let normal_h = FONT_NORMAL_SIZE * 1.25;
+            let large_h = FONT_LARGE_SIZE * 1.25;
+            let small_h = FONT_SMALL_SIZE * 1.25;
 
-            // Stream properties description
-            if !self.description.is_empty() {
-                let desc_text = if self.is_loading {
-                    format!("{} ...", self.description)
-                } else {
-                    self.description.to_string()
-                };
-                let trimmed = trim_display_text(&desc_text, spec_w, 6.8, true);
-                frame.fill_text(Text {
-                    content: trimmed,
-                    position: Point::new(LPAD, TPAD - GAP - normal_h),
-                    color: Color::WHITE,
-                    size: FONT_NORMAL_SIZE.into(),
-                    font: ui_regular,
-                    ..Text::default()
-                });
-            }
+            let ui_regular = typography::font_regular();
+            let ui_bold = typography::font_bold();
 
-            // Time ruler (bottom)
-            if self.duration > 0.0 {
-                let spec = time_ruler_spec(spec_w as f64, self.duration);
-                let sample_w = 34.0;
-                let y = h - BPAD;
-                for tick in spec.ticks(sample_w) {
-                    let x = LPAD + tick.pos;
+            // Top-right Spektherum version badge (stacked so name and version never overlap)
+            let badge_x = w - RPAD + GAP;
+            frame.fill_text(Text {
+                content: PACKAGE_NAME.to_string(),
+                position: snap_point(badge_x, TPAD - GAP - small_h - normal_h - 2.0),
+                color: typography::COLOR_TITLE,
+                size: FONT_NORMAL_SIZE.into(),
+                font: ui_bold,
+                shaping: Shaping::Advanced,
+                ..Text::default()
+            });
+            frame.fill_text(Text {
+                content: PACKAGE_VERSION.to_string(),
+                position: snap_point(badge_x, TPAD - GAP - small_h),
+                color: typography::COLOR_PARAGRAPH,
+                size: FONT_SMALL_SIZE.into(),
+                font: ui_regular,
+                shaping: Shaping::Advanced,
+                ..Text::default()
+            });
+
+            let white_stroke = Stroke::default()
+                .with_color(typography::COLOR_PRIMARY)
+                .with_width(1.0);
+
+            if spec_w > 1.0 && spec_h > 1.0 {
+                let spec_rect = Rectangle::new(Point::new(LPAD, TPAD), Size::new(spec_w, spec_h));
+
+                // Draw spectrogram image (CPU path; GPU path renders underneath via GpuSpectrogram)
+                if !self.gpu_active
+                    && let Some(handle) = self.spec_handle
+                {
+                    frame.draw_image(spec_rect, handle);
+                } else if !self.has_file {
                     frame.fill_text(Text {
-                        content: tick.label,
-                        position: Point::new(x, y + TICK_GAP),
-                        color: Color::WHITE,
-                        size: FONT_SMALL_SIZE.into(),
+                        content: "Drop an audio file here, double-click, or press Ctrl+O to open"
+                            .to_string(),
+                        position: snap_point(LPAD + spec_w / 2.0, TPAD + spec_h / 2.0),
+                        color: typography::COLOR_MUTED,
+                        size: FONT_LARGE_SIZE.into(),
                         font: ui_regular,
                         align_x: iced::widget::text::Alignment::Center,
-                        align_y: alignment::Vertical::Top,
+                        align_y: alignment::Vertical::Center,
+                        shaping: Shaping::Advanced,
                         ..Text::default()
                     });
-                    let line = Path::line(Point::new(x, y), Point::new(x, y + TICK_LEN));
-                    frame.stroke(&line, white_stroke);
                 }
-            }
 
-            // Frequency ruler (left)
-            if self.sample_rate > 0 {
-                let spec = freq_ruler_spec(spec_h as f64, self.sample_rate);
+                // Title (filename or full path)
+                if !self.title.is_empty() {
+                    let trimmed = trim_display_text(&self.title, spec_w, 9.8, false);
+                    frame.fill_text(Text {
+                        content: trimmed,
+                        position: snap_point(LPAD, TPAD - 2.0 * GAP - normal_h - large_h),
+                        color: typography::COLOR_TITLE,
+                        size: FONT_LARGE_SIZE.into(),
+                        font: ui_bold,
+                        shaping: Shaping::Advanced,
+                        ..Text::default()
+                    });
+                }
+
+                // Stream properties description
+                if !self.description.is_empty() {
+                    let desc_text = if self.is_loading {
+                        format!("{} ...", self.description)
+                    } else {
+                        self.description.to_string()
+                    };
+                    let trimmed = trim_display_text(&desc_text, spec_w, 7.8, true);
+                    frame.fill_text(Text {
+                        content: trimmed,
+                        position: snap_point(LPAD, TPAD - GAP - normal_h),
+                        color: typography::COLOR_PRIMARY,
+                        size: FONT_NORMAL_SIZE.into(),
+                        font: ui_regular,
+                        shaping: Shaping::Advanced,
+                        ..Text::default()
+                    });
+                }
+
+                // Time ruler (bottom)
+                if self.duration > 0.0 {
+                    let spec = time_ruler_spec(spec_w as f64, self.duration);
+                    let sample_w = 42.0;
+                    let y = h - BPAD;
+                    let y_line = snap_stroke_coord(y);
+                    for tick in spec.ticks(sample_w) {
+                        let x = LPAD + tick.pos;
+                        let x_line = snap_stroke_coord(x);
+                        frame.fill_text(Text {
+                            content: tick.label,
+                            position: snap_point(x, y + TICK_GAP),
+                            color: typography::COLOR_PRIMARY,
+                            size: FONT_SMALL_SIZE.into(),
+                            font: ui_regular,
+                            align_x: iced::widget::text::Alignment::Center,
+                            align_y: alignment::Vertical::Top,
+                            shaping: Shaping::Advanced,
+                            ..Text::default()
+                        });
+                        let line = Path::line(
+                            Point::new(x_line, y_line),
+                            Point::new(x_line, y_line + TICK_LEN),
+                        );
+                        frame.stroke(&line, white_stroke);
+                    }
+                }
+
+                // Frequency ruler (left)
+                if self.sample_rate > 0 {
+                    let spec = freq_ruler_spec(spec_h as f64, self.sample_rate);
+                    let sample_h = small_h as f64;
+                    let x_line = snap_stroke_coord(LPAD);
+                    for tick in spec.ticks(sample_h) {
+                        let y = TPAD + tick.pos;
+                        let y_line = snap_stroke_coord(y);
+                        frame.fill_text(Text {
+                            content: tick.label,
+                            position: snap_point(LPAD - TICK_GAP, y),
+                            color: typography::COLOR_PRIMARY,
+                            size: FONT_SMALL_SIZE.into(),
+                            font: ui_regular,
+                            align_x: iced::widget::text::Alignment::Right,
+                            align_y: alignment::Vertical::Center,
+                            shaping: Shaping::Advanced,
+                            ..Text::default()
+                        });
+                        let line = Path::line(
+                            Point::new(x_line, y_line),
+                            Point::new(x_line - TICK_LEN, y_line),
+                        );
+                        frame.stroke(&line, white_stroke);
+                    }
+                }
+
+                // White border around spectrogram
+                let border = Path::rectangle(
+                    Point::new(snap_stroke_coord(LPAD), snap_stroke_coord(TPAD)),
+                    Size::new(spec_w.round(), spec_h.round()),
+                );
+                frame.stroke(&border, white_stroke);
+
+                // Palette bar
+                let pal_rect = Rectangle::new(
+                    Point::new(w - RPAD + GAP, TPAD),
+                    Size::new(RULER, spec_h + 1.0),
+                );
+                frame.draw_image(pal_rect, self.palette_handle);
+
+                // Spectral density ruler (right)
+                let spec = density_ruler_spec(spec_h as f64, self.urange, self.lrange);
                 let sample_h = small_h as f64;
+                let rx = w - RPAD + GAP + RULER;
+                let rx_line = snap_stroke_coord(rx);
                 for tick in spec.ticks(sample_h) {
                     let y = TPAD + tick.pos;
+                    let y_line = snap_stroke_coord(y);
                     frame.fill_text(Text {
                         content: tick.label,
-                        position: Point::new(LPAD - TICK_GAP, y),
-                        color: Color::WHITE,
+                        position: snap_point(rx + TICK_GAP, y),
+                        color: typography::COLOR_PRIMARY,
                         size: FONT_SMALL_SIZE.into(),
                         font: ui_regular,
-                        align_x: iced::widget::text::Alignment::Right,
+                        align_x: iced::widget::text::Alignment::Left,
                         align_y: alignment::Vertical::Center,
+                        shaping: Shaping::Advanced,
                         ..Text::default()
                     });
-                    let line = Path::line(Point::new(LPAD, y), Point::new(LPAD - TICK_LEN, y));
+                    let line = Path::line(
+                        Point::new(rx_line, y_line),
+                        Point::new(rx_line + TICK_LEN, y_line),
+                    );
                     frame.stroke(&line, white_stroke);
                 }
             }
+        });
 
-            // Hover crosshair readout inside spectrogram
-            if self.has_file
-                && self.duration > 0.0
-                && self.sample_rate > 0
-                && let Some(pos) = cursor.position_in(bounds)
+        // Lightweight dynamic hover crosshair overlay (drawn without rebuilding static spectrogram geometry)
+        if spec_w > 1.0
+            && spec_h > 1.0
+            && self.has_file
+            && self.duration > 0.0
+            && self.sample_rate > 0
+        {
+            let spec_rect = Rectangle::new(Point::new(LPAD, TPAD), Size::new(spec_w, spec_h));
+            if let Some(pos) = cursor.position_in(bounds)
                 && spec_rect.contains(pos)
             {
+                let mut overlay = canvas::Frame::new(renderer, bounds.size());
                 let rel_x = ((pos.x - LPAD) / spec_w).clamp(0.0, 1.0);
                 let rel_y = ((pos.y - TPAD) / spec_h).clamp(0.0, 1.0);
                 let time_sec = rel_x as f64 * self.duration;
@@ -215,72 +311,41 @@ impl<'a, Message> canvas::Program<Message> for SpectrogramCanvas<'a> {
                 let cross_stroke = Stroke::default()
                     .with_color(Color::from_rgba(1.0, 1.0, 1.0, 0.25))
                     .with_width(1.0);
-                frame.stroke(
+                overlay.stroke(
                     &Path::line(Point::new(pos.x, TPAD), Point::new(pos.x, TPAD + spec_h)),
                     cross_stroke,
                 );
-                frame.stroke(
+                overlay.stroke(
                     &Path::line(Point::new(LPAD, pos.y), Point::new(LPAD + spec_w, pos.y)),
                     cross_stroke,
                 );
 
-                let box_w = 148.0;
-                let box_h = 20.0;
+                let box_w = 176.0;
+                let box_h = 24.0;
                 let bx = LPAD + spec_w - box_w - 6.0;
                 let by = TPAD + 6.0;
-                frame.fill_rectangle(
+                overlay.fill_rectangle(
                     Point::new(bx, by),
                     Size::new(box_w, box_h),
                     Color::from_rgba(0.0, 0.0, 0.0, 0.72),
                 );
-                frame.fill_text(Text {
+                overlay.fill_text(Text {
                     content: readout,
-                    position: Point::new(bx + box_w / 2.0, by + box_h / 2.0),
+                    position: snap_point(bx + box_w / 2.0, by + box_h / 2.0),
                     color: typography::COLOR_PRIMARY,
-                    size: typography::SIZE_BADGE.into(),
-                    font: ui_mono,
+                    size: FONT_BADGE_SIZE.into(),
+                    font: typography::font_mono(),
                     align_x: iced::widget::text::Alignment::Center,
                     align_y: alignment::Vertical::Center,
+                    shaping: Shaping::Advanced,
                     ..Text::default()
                 });
-            }
 
-            // White border around spectrogram
-            let border = Path::rectangle(
-                Point::new(LPAD + 0.5, TPAD + 0.5),
-                Size::new(spec_w, spec_h),
-            );
-            frame.stroke(&border, white_stroke);
-
-            // Palette bar
-            let pal_rect = Rectangle::new(
-                Point::new(w - RPAD + GAP, TPAD),
-                Size::new(RULER, spec_h + 1.0),
-            );
-            frame.draw_image(pal_rect, self.palette_handle);
-
-            // Spectral density ruler (right)
-            let spec = density_ruler_spec(spec_h as f64, self.urange, self.lrange);
-            let sample_h = small_h as f64;
-            let rx = w - RPAD + GAP + RULER;
-            for tick in spec.ticks(sample_h) {
-                let y = TPAD + tick.pos;
-                frame.fill_text(Text {
-                    content: tick.label,
-                    position: Point::new(rx + TICK_GAP, y),
-                    color: Color::WHITE,
-                    size: FONT_SMALL_SIZE.into(),
-                    font: ui_regular,
-                    align_x: iced::widget::text::Alignment::Left,
-                    align_y: alignment::Vertical::Center,
-                    ..Text::default()
-                });
-                let line = Path::line(Point::new(rx, y), Point::new(rx + TICK_LEN, y));
-                frame.stroke(&line, white_stroke);
+                return vec![static_layer, overlay.into_geometry()];
             }
         }
 
-        vec![frame.into_geometry()]
+        vec![static_layer]
     }
 }
 
