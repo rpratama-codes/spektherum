@@ -11,10 +11,11 @@ pub fn bits_to_bands(bits: u32) -> usize {
 pub struct FftPlan {
     input_size: usize,
     output_size: usize,
-    fft: Arc<dyn RealToComplex<f32>>,
+    fft: Arc<dyn RealToComplex<f64>>,
     input: Vec<f32>,
-    spectrum: Vec<Complex<f32>>,
-    scratch: Vec<Complex<f32>>,
+    work: Vec<f64>,
+    spectrum: Vec<Complex<f64>>,
+    scratch: Vec<Complex<f64>>,
     output: Vec<f32>,
 }
 
@@ -22,11 +23,12 @@ impl FftPlan {
     pub fn new(nbits: u32) -> Self {
         let input_size = 1usize << nbits;
         let output_size = bits_to_bands(nbits);
-        let mut planner = RealFftPlanner::<f32>::new();
+        let mut planner = RealFftPlanner::<f64>::new();
         let fft = planner.plan_fft_forward(input_size);
         let scratch = fft.make_scratch_vec();
         let spectrum = fft.make_output_vec();
         let input = vec![0.0; input_size];
+        let work = vec![0.0; input_size];
         let output = vec![0.0; output_size];
 
         Self {
@@ -34,6 +36,7 @@ impl FftPlan {
             output_size,
             fft,
             input,
+            work,
             spectrum,
             scratch,
             output,
@@ -57,26 +60,30 @@ impl FftPlan {
     }
 
     pub fn execute(&mut self) {
+        for (dst, &src) in self.work.iter_mut().zip(self.input.iter()) {
+            *dst = f64::from(src);
+        }
+
         self.fft
-            .process_with_scratch(&mut self.input, &mut self.spectrum, &mut self.scratch)
+            .process_with_scratch(&mut self.work, &mut self.spectrum, &mut self.scratch)
             .expect("realfft input/output sizes are valid");
 
-        let n = self.input_size as f32;
+        let n = self.input_size as f64;
         let n2 = n * n;
 
         // DC component
         let dc = self.spectrum[0].re;
-        self.output[0] = 10.0 * (dc * dc / n2).log10();
+        self.output[0] = (10.0 * (dc * dc / n2).log10()) as f32;
 
         // Nyquist component
         let nyq_idx = self.input_size / 2;
         let nyq = self.spectrum[nyq_idx].re;
-        self.output[nyq_idx] = 10.0 * (nyq * nyq / n2).log10();
+        self.output[nyq_idx] = (10.0 * (nyq * nyq / n2).log10()) as f32;
 
         // Intermediate bins
         for i in 1..nyq_idx {
             let c = self.spectrum[i];
-            self.output[i] = 10.0 * ((c.re * c.re + c.im * c.im) / n2).log10();
+            self.output[i] = (10.0 * ((c.re * c.re + c.im * c.im) / n2).log10()) as f32;
         }
     }
 }
