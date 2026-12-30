@@ -1,12 +1,18 @@
 /// Layout constants matching Spektherum's spectrogram geometry.
-pub const LPAD: f32 = 60.0;
-pub const TPAD: f32 = 60.0;
-pub const RPAD: f32 = 92.0;
-pub const BPAD: f32 = 40.0;
+pub const LPAD: f32 = 74.0;
+pub const TPAD: f32 = 76.0;
+pub const RPAD: f32 = 116.0;
+pub const BPAD: f32 = 48.0;
 pub const GAP: f32 = 10.0;
 pub const RULER: f32 = 10.0;
 pub const TICK_GAP: f32 = 10.0;
 pub const TICK_LEN: f32 = 4.0;
+
+/// Shared spectrogram typography sizes (in logical/em pixels) used by both
+/// the realtime Iced canvas and the offscreen image exporter.
+pub const SPEC_FONT_LARGE: f32 = 18.0;
+pub const SPEC_FONT_NORMAL: f32 = 14.0;
+pub const SPEC_FONT_SMALL: f32 = 13.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RulerPosition {

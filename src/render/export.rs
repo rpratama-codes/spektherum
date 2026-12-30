@@ -8,8 +8,9 @@ use image::{DynamicImage, ImageBuffer, Rgba, RgbaImage, imageops};
 use crate::core::palette::{Palette, build_palette_rgba16, dither_u16_to_u8};
 use crate::render::buffer::SpectrogramBuffer;
 use crate::render::ruler::{
-    BPAD, GAP, LPAD, RPAD, RULER, RulerPosition, TICK_GAP, TICK_LEN, TPAD, density_ruler_spec,
-    freq_ruler_spec, time_ruler_spec,
+    BPAD, GAP, LPAD, RPAD, RULER, RulerPosition, SPEC_FONT_LARGE, SPEC_FONT_NORMAL,
+    SPEC_FONT_SMALL, TICK_GAP, TICK_LEN, TPAD, density_ruler_spec, freq_ruler_spec,
+    time_ruler_spec,
 };
 use crate::{PACKAGE_NAME, PACKAGE_VERSION};
 
@@ -138,8 +139,16 @@ fn detect_os_sans_family_for_export() -> Option<String> {
     }
 }
 
+fn is_variable_font_path(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.contains('[') && n.contains(']'))
+}
+
 fn load_system_font(bold: bool) -> Option<FontVec> {
-    // 1. Prefer the current OS desktop theme font resolved via fontconfig.
+    // 1. Prefer static TrueType fonts matching the OS theme via fontconfig.
+    // Skip variable font files (e.g. `UbuntuSans[wdth,wght].ttf`) because `ab_glyph`
+    // does not evaluate variable weight axes and renders them at default/unhinted weight.
     let mut dynamic_candidates: Vec<PathBuf> = Vec::new();
     if let Some(family) = detect_os_sans_family_for_export() {
         let pattern = if bold {
@@ -147,7 +156,9 @@ fn load_system_font(bold: bool) -> Option<FontVec> {
         } else {
             family
         };
-        if let Some(p) = fc_match_font_file(&pattern) {
+        if let Some(p) = fc_match_font_file(&pattern)
+            && !is_variable_font_path(&p)
+        {
             dynamic_candidates.push(p);
         }
     }
@@ -156,7 +167,9 @@ fn load_system_font(bold: bool) -> Option<FontVec> {
     } else {
         "sans-serif"
     };
-    if let Some(p) = fc_match_font_file(generic) {
+    if let Some(p) = fc_match_font_file(generic)
+        && !is_variable_font_path(&p)
+    {
         dynamic_candidates.push(p);
     }
 
@@ -199,6 +212,17 @@ fn load_system_font(bold: bool) -> Option<FontVec> {
     None
 }
 
+/// Convert a CSS/Iced logical em font size into `ab_glyph`'s `PxScale`
+/// (which scales `ascent - descent` rather than `units_per_em`).
+fn em_to_px_scale(font: &FontVec, em_px: f32) -> PxScale {
+    let ratio = font
+        .units_per_em()
+        .filter(|&upm| upm > 0.0)
+        .map(|upm| font.height_unscaled() / upm)
+        .unwrap_or(1.0);
+    PxScale::from(em_px * ratio)
+}
+
 fn measure_text(font: &FontVec, scale: PxScale, text: &str) -> (f32, f32) {
     let scaled = font.as_scaled(scale);
     let mut width = 0.0f32;
@@ -215,10 +239,41 @@ fn measure_text(font: &FontVec, scale: PxScale, text: &str) -> (f32, f32) {
     (width, height)
 }
 
+#[inline]
+fn srgb_u16_to_linear(v: u16) -> f64 {
+    let s = f64::from(v) / 65_535.0;
+    if s <= 0.04045 {
+        s / 12.92
+    } else {
+        ((s + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+#[inline]
+fn linear_to_srgb_u16(l: f64) -> u16 {
+    let c = l.clamp(0.0, 1.0);
+    let s = if c <= 0.0031308 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    };
+    (s * 65_535.0).round().clamp(0.0, 65_535.0) as u16
+}
+
+/// Render crisp anti-aliased text onto a 16-bit RGBA image using 4x4 supersampled
+/// glyph rasterization and gamma-correct linear-light sRGB compositing.
 fn draw_text16(img: &mut Rgba16Image, font: &FontVec, scale: PxScale, x: f32, y: f32, text: &str) {
+    const SS: i32 = 4;
+    const SS_F: f32 = SS as f32;
+    const SS_AREA: f64 = (SS * SS) as f64;
+
     let scaled = font.as_scaled(scale);
-    let baseline = y + scaled.ascent();
-    let mut cursor_x = x;
+    let hi_scale = PxScale {
+        x: scale.x * SS_F,
+        y: scale.y * SS_F,
+    };
+    let baseline = y.round() + scaled.ascent();
+    let mut cursor_x = x.round();
     let mut prev = None;
     let img_w = img.width() as i32;
     let img_h = img.height() as i32;
@@ -228,22 +283,59 @@ fn draw_text16(img: &mut Rgba16Image, font: &FontVec, scale: PxScale, x: f32, y:
         if let Some(p) = prev {
             cursor_x += scaled.kern(p, gid);
         }
-        let glyph = gid.with_scale_and_position(scale, point(cursor_x, baseline));
-        if let Some(outlined) = font.outline_glyph(glyph) {
+        let hi_glyph =
+            gid.with_scale_and_position(hi_scale, point(cursor_x * SS_F, baseline * SS_F));
+        if let Some(outlined) = font.outline_glyph(hi_glyph) {
             let bounds = outlined.px_bounds();
-            outlined.draw(|gx, gy, cov| {
-                let px = bounds.min.x as i32 + gx as i32;
-                let py = bounds.min.y as i32 + gy as i32;
-                if px >= 0 && py >= 0 && px < img_w && py < img_h {
-                    let alpha = f64::from(cov.clamp(0.0, 1.0));
-                    let dst = img.get_pixel_mut(px as u32, py as u32);
-                    for c in 0..3 {
-                        let blended = f64::from(dst[c]) * (1.0 - alpha) + 65_535.0 * alpha;
-                        dst[c] = blended.round().clamp(0.0, 65_535.0) as u16;
+            let hi_min_x = bounds.min.x.floor() as i32;
+            let hi_min_y = bounds.min.y.floor() as i32;
+            let hi_max_x = bounds.max.x.ceil() as i32;
+            let hi_max_y = bounds.max.y.ceil() as i32;
+
+            let out_min_x = hi_min_x.div_euclid(SS);
+            let out_min_y = hi_min_y.div_euclid(SS);
+            let out_max_x = (hi_max_x - 1).div_euclid(SS);
+            let out_max_y = (hi_max_y - 1).div_euclid(SS);
+
+            if out_max_x >= out_min_x && out_max_y >= out_min_y {
+                let gw = (out_max_x - out_min_x + 1) as usize;
+                let gh = (out_max_y - out_min_y + 1) as usize;
+                let mut cov_grid = vec![0.0f64; gw * gh];
+
+                outlined.draw(|gx, gy, cov| {
+                    let hx = hi_min_x + gx as i32;
+                    let hy = hi_min_y + gy as i32;
+                    let ox = hx.div_euclid(SS) - out_min_x;
+                    let oy = hy.div_euclid(SS) - out_min_y;
+                    if ox >= 0 && oy >= 0 && (ox as usize) < gw && (oy as usize) < gh {
+                        cov_grid[oy as usize * gw + ox as usize] += f64::from(cov.clamp(0.0, 1.0));
                     }
-                    dst[3] = u16::MAX;
+                });
+
+                for oy in 0..gh {
+                    let py = out_min_y + oy as i32;
+                    if py < 0 || py >= img_h {
+                        continue;
+                    }
+                    for ox in 0..gw {
+                        let px = out_min_x + ox as i32;
+                        if px < 0 || px >= img_w {
+                            continue;
+                        }
+                        let alpha = (cov_grid[oy * gw + ox] / SS_AREA).clamp(0.0, 1.0);
+                        if alpha <= 0.0 {
+                            continue;
+                        }
+                        let dst = img.get_pixel_mut(px as u32, py as u32);
+                        for c in 0..3 {
+                            let bg_lin = srgb_u16_to_linear(dst[c]);
+                            let out_lin = bg_lin * (1.0 - alpha) + alpha;
+                            dst[c] = linear_to_srgb_u16(out_lin);
+                        }
+                        dst[3] = u16::MAX;
+                    }
                 }
-            });
+            }
         }
         cursor_x += scaled.h_advance(gid);
         prev = Some(gid);
@@ -304,25 +396,192 @@ fn draw_vline16(img: &mut Rgba16Image, x: i32, y0: i32, y1: i32, color: Rgba<u16
     }
 }
 
-/// Convert a 16-bit RGBA image to 8-bit RGBA using lightweight 4x4 Bayer ordered dithering.
+fn export_threads(pixels: usize, rows: usize) -> usize {
+    if pixels < 32_768 || rows < 4 {
+        return 1;
+    }
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(rows)
+        .clamp(1, 16)
+}
+
+struct AxisTaps {
+    start: usize,
+    weights: Vec<f32>,
+}
+
+/// Precompute normalized triangle-filter (tent) sampling taps for a 1D resize pass.
+fn build_triangle_taps(src_len: usize, dst_len: usize) -> Vec<AxisTaps> {
+    let ratio = src_len as f64 / dst_len as f64;
+    let scale = ratio.max(1.0);
+    let support = scale;
+
+    (0..dst_len)
+        .map(|dst_i| {
+            let center = (dst_i as f64 + 0.5) * ratio - 0.5;
+            let left = (center - support).floor().max(0.0) as usize;
+            let right = (center + support).ceil().min((src_len - 1) as f64).max(0.0) as usize;
+
+            let mut weights = Vec::with_capacity(right.saturating_sub(left) + 1);
+            let mut sum = 0.0f64;
+            for src_i in left..=right {
+                let d = ((src_i as f64 - center) / scale).abs();
+                let w = (1.0 - d).max(0.0);
+                weights.push(w as f32);
+                sum += w;
+            }
+            if sum > 0.0 {
+                let inv = (1.0 / sum) as f32;
+                for w in &mut weights {
+                    *w *= inv;
+                }
+            } else if !weights.is_empty() {
+                weights[0] = 1.0;
+            }
+            AxisTaps {
+                start: left,
+                weights,
+            }
+        })
+        .collect()
+}
+
+/// Multi-core separable triangle-filter resize for 16-bit RGBA spectrogram images.
+fn resize_rgba16_parallel(src: &Rgba16Image, dst_w: u32, dst_h: u32) -> Rgba16Image {
+    let (src_w, src_h) = src.dimensions();
+    if src_w == dst_w && src_h == dst_h {
+        return src.clone();
+    }
+    let sw = src_w as usize;
+    let sh = src_h as usize;
+    let dw = dst_w as usize;
+    let dh = dst_h as usize;
+    let src_raw = src.as_raw();
+
+    // Pass 1: Horizontal resize (sw x sh -> dw x sh) in parallel across rows.
+    let h_taps = build_triangle_taps(sw, dw);
+    let mut mid = vec![0u16; dw * sh * 4];
+    let h_threads = export_threads(dw * sh, sh);
+    let h_pass = |start_row: usize, chunk: &mut [u16]| {
+        let dst_stride = dw * 4;
+        for (local_row, dst_row) in chunk.chunks_exact_mut(dst_stride).enumerate() {
+            let row = start_row + local_row;
+            let src_row = &src_raw[row * sw * 4..(row + 1) * sw * 4];
+            for (x, tap) in h_taps.iter().enumerate() {
+                let mut acc = [0.0f32; 4];
+                for (k, &w) in tap.weights.iter().enumerate() {
+                    let s_off = (tap.start + k) * 4;
+                    acc[0] += f32::from(src_row[s_off]) * w;
+                    acc[1] += f32::from(src_row[s_off + 1]) * w;
+                    acc[2] += f32::from(src_row[s_off + 2]) * w;
+                    acc[3] += f32::from(src_row[s_off + 3]) * w;
+                }
+                let d_off = x * 4;
+                dst_row[d_off] = acc[0].round().clamp(0.0, 65_535.0) as u16;
+                dst_row[d_off + 1] = acc[1].round().clamp(0.0, 65_535.0) as u16;
+                dst_row[d_off + 2] = acc[2].round().clamp(0.0, 65_535.0) as u16;
+                dst_row[d_off + 3] = acc[3].round().clamp(0.0, 65_535.0) as u16;
+            }
+        }
+    };
+    if h_threads <= 1 {
+        h_pass(0, &mut mid);
+    } else {
+        let rows_per_chunk = sh.div_ceil(h_threads);
+        let chunk_elems = rows_per_chunk * dw * 4;
+        std::thread::scope(|scope| {
+            for (idx, chunk) in mid.chunks_mut(chunk_elems).enumerate() {
+                let start_row = idx * rows_per_chunk;
+                scope.spawn(move || h_pass(start_row, chunk));
+            }
+        });
+    }
+
+    // Pass 2: Vertical resize (dw x sh -> dw x dh) in parallel across destination rows.
+    let v_taps = build_triangle_taps(sh, dh);
+    let mut dst_raw = vec![0u16; dw * dh * 4];
+    let v_threads = export_threads(dw * dh, dh);
+    let mid_ref = &mid;
+    let v_pass = |start_row: usize, chunk: &mut [u16]| {
+        let row_stride = dw * 4;
+        for (local_row, dst_row) in chunk.chunks_exact_mut(row_stride).enumerate() {
+            let tap = &v_taps[start_row + local_row];
+            for x in 0..dw {
+                let mut acc = [0.0f32; 4];
+                for (k, &w) in tap.weights.iter().enumerate() {
+                    let s_off = (tap.start + k) * row_stride + x * 4;
+                    acc[0] += f32::from(mid_ref[s_off]) * w;
+                    acc[1] += f32::from(mid_ref[s_off + 1]) * w;
+                    acc[2] += f32::from(mid_ref[s_off + 2]) * w;
+                    acc[3] += f32::from(mid_ref[s_off + 3]) * w;
+                }
+                let d_off = x * 4;
+                dst_row[d_off] = acc[0].round().clamp(0.0, 65_535.0) as u16;
+                dst_row[d_off + 1] = acc[1].round().clamp(0.0, 65_535.0) as u16;
+                dst_row[d_off + 2] = acc[2].round().clamp(0.0, 65_535.0) as u16;
+                dst_row[d_off + 3] = acc[3].round().clamp(0.0, 65_535.0) as u16;
+            }
+        }
+    };
+    if v_threads <= 1 {
+        v_pass(0, &mut dst_raw);
+    } else {
+        let rows_per_chunk = dh.div_ceil(v_threads);
+        let chunk_elems = rows_per_chunk * dw * 4;
+        std::thread::scope(|scope| {
+            for (idx, chunk) in dst_raw.chunks_mut(chunk_elems).enumerate() {
+                let start_row = idx * rows_per_chunk;
+                scope.spawn(move || v_pass(start_row, chunk));
+            }
+        });
+    }
+
+    Rgba16Image::from_raw(dst_w, dst_h, dst_raw).expect("resized buffer matches target dimensions")
+}
+
+/// Convert a 16-bit RGBA image to 8-bit RGBA across CPU cores using lightweight 4x4 Bayer ordered dithering.
 fn dither_rgba16_to_rgba8(img16: &Rgba16Image) -> RgbaImage {
     let (w, h) = img16.dimensions();
-    let mut out = RgbaImage::new(w, h);
-    for (x, y, px) in img16.enumerate_pixels() {
-        let xi = x as usize;
-        let yi = y as usize;
-        out.put_pixel(
-            x,
-            y,
-            Rgba([
-                dither_u16_to_u8(px[0], xi, yi),
-                dither_u16_to_u8(px[1], xi, yi),
-                dither_u16_to_u8(px[2], xi, yi),
-                (u32::from(px[3]) * 255 / 65_535) as u8,
-            ]),
-        );
+    let width = w as usize;
+    let height = h as usize;
+    let src_raw = img16.as_raw();
+    let mut dst_raw = vec![0u8; width * height * 4];
+    if width == 0 || height == 0 {
+        return RgbaImage::new(w, h);
     }
-    out
+
+    let dither_rows = |start_row: usize, chunk: &mut [u8]| {
+        let row_stride = width * 4;
+        for (local_row, dst_row) in chunk.chunks_exact_mut(row_stride).enumerate() {
+            let yi = start_row + local_row;
+            let src_row = &src_raw[yi * row_stride..(yi + 1) * row_stride];
+            for xi in 0..width {
+                let off = xi * 4;
+                dst_row[off] = dither_u16_to_u8(src_row[off], xi, yi);
+                dst_row[off + 1] = dither_u16_to_u8(src_row[off + 1], xi, yi);
+                dst_row[off + 2] = dither_u16_to_u8(src_row[off + 2], xi, yi);
+                dst_row[off + 3] = (u32::from(src_row[off + 3]) * 255 / 65_535) as u8;
+            }
+        }
+    };
+
+    let threads = export_threads(width * height, height);
+    if threads <= 1 {
+        dither_rows(0, &mut dst_raw);
+    } else {
+        let rows_per_chunk = height.div_ceil(threads);
+        let chunk_elems = rows_per_chunk * width * 4;
+        std::thread::scope(|scope| {
+            for (idx, chunk) in dst_raw.chunks_mut(chunk_elems).enumerate() {
+                let start_row = idx * rows_per_chunk;
+                scope.spawn(move || dither_rows(start_row, chunk));
+            }
+        });
+    }
+
+    RgbaImage::from_raw(w, h, dst_raw).expect("dithered buffer matches image dimensions")
 }
 
 /// Render the full spectrogram view (axes, rulers, palette, labels, border) into a 16-bit-per-channel `Rgba16Image`.
@@ -346,9 +605,20 @@ pub fn render_to_image16(params: &RenderParams<'_>) -> Rgba16Image {
     let bold_font_owned = load_system_font(true);
     let bold_font = bold_font_owned.as_ref().or(normal_font.as_ref());
 
-    let normal_scale = PxScale::from(12.0);
-    let large_scale = PxScale::from(13.5);
-    let small_scale = PxScale::from(10.8);
+    let normal_scale = normal_font
+        .as_ref()
+        .map(|nf| em_to_px_scale(nf, SPEC_FONT_NORMAL))
+        .unwrap_or_else(|| PxScale::from(SPEC_FONT_NORMAL));
+    let badge_bold_scale = bold_font
+        .map(|bf| em_to_px_scale(bf, SPEC_FONT_NORMAL))
+        .unwrap_or_else(|| PxScale::from(SPEC_FONT_NORMAL));
+    let large_scale = bold_font
+        .map(|bf| em_to_px_scale(bf, SPEC_FONT_LARGE))
+        .unwrap_or_else(|| PxScale::from(SPEC_FONT_LARGE));
+    let small_scale = normal_font
+        .as_ref()
+        .map(|nf| em_to_px_scale(nf, SPEC_FONT_SMALL))
+        .unwrap_or_else(|| PxScale::from(SPEC_FONT_SMALL));
 
     let (normal_h, large_h, small_h) = match (normal_font.as_ref(), bold_font) {
         (Some(nf), Some(bf)) => (
@@ -356,14 +626,18 @@ pub fn render_to_image16(params: &RenderParams<'_>) -> Rgba16Image {
             measure_text(bf, large_scale, "dummy").1,
             measure_text(nf, small_scale, "dummy").1,
         ),
-        _ => (14.0, 16.0, 12.0),
+        _ => (
+            SPEC_FONT_NORMAL * 1.25,
+            SPEC_FONT_LARGE * 1.25,
+            SPEC_FONT_SMALL * 1.25,
+        ),
     };
 
     // Spektherum version badge (stacked so longer brand name fits cleanly in RPAD)
     if let (Some(nf), Some(bf)) = (normal_font.as_ref(), bold_font) {
         let bx = (w as i32 - rpad + gap) as f32;
         let by = tpad as f32 - gap as f32 - small_h - normal_h - 2.0;
-        draw_text16(&mut img, bf, normal_scale, bx, by, PACKAGE_NAME);
+        draw_text16(&mut img, bf, badge_bold_scale, bx, by, PACKAGE_NAME);
         draw_text16(
             &mut img,
             nf,
@@ -375,25 +649,35 @@ pub fn render_to_image16(params: &RenderParams<'_>) -> Rgba16Image {
     }
 
     if spec_w > 0 && spec_h > 0 {
-        // Render and scale spectrogram bitmap directly in 16-bit precision from raw dB values
-        if params.buffer.width > 0
-            && params.buffer.height > 0
-            && params.buffer.has_data
-            && let Some(src) = Rgba16Image::from_raw(
+        // Render and scale spectrogram directly in 16-bit precision from raw dB values:
+        // use GPU compute when a hardware GPU is detected, falling back transparently to the
+        // multi-core CPU 16-bit pipeline otherwise.
+        if params.buffer.width > 0 && params.buffer.height > 0 && params.buffer.has_data {
+            let scaled_opt = crate::render::gpu::render_spectrogram_rgba16_gpu(
+                &params.buffer.values,
                 params.buffer.width as u32,
                 params.buffer.height as u32,
-                params
-                    .buffer
-                    .to_rgba16(params.palette, params.lrange, params.urange),
-            )
-        {
-            let scaled = imageops::resize(
-                &src,
                 spec_w as u32,
                 spec_h as u32,
-                imageops::FilterType::Triangle,
-            );
-            imageops::replace(&mut img, &scaled, lpad as i64, tpad as i64);
+                params.palette,
+                params.lrange,
+                params.urange,
+            )
+            .and_then(|raw| Rgba16Image::from_raw(spec_w as u32, spec_h as u32, raw))
+            .or_else(|| {
+                Rgba16Image::from_raw(
+                    params.buffer.width as u32,
+                    params.buffer.height as u32,
+                    params
+                        .buffer
+                        .to_rgba16(params.palette, params.lrange, params.urange),
+                )
+                .map(|src| resize_rgba16_parallel(&src, spec_w as u32, spec_h as u32))
+            });
+
+            if let Some(scaled) = scaled_opt {
+                imageops::replace(&mut img, &scaled, lpad as i64, tpad as i64);
+            }
         }
 
         // Title and description
@@ -721,8 +1005,8 @@ mod tests {
 
         // Verify palette bar uses true 16-bit values (not merely 8-bit values scaled by 257)
         let pal_x = 320 - RPAD as u32 + GAP as u32 + 2;
-        let has_non_8bit_step =
-            (TPAD as u32..(240 - BPAD as u32)).any(|y| rgba16.get_pixel(pal_x, y)[0] % 257 != 0);
+        let has_non_8bit_step = (TPAD as u32..(240 - BPAD as u32))
+            .any(|y| !rgba16.get_pixel(pal_x, y)[0].is_multiple_of(257));
         assert!(
             has_non_8bit_step,
             "expected 16-bit PNG palette gradient to contain sub-8-bit values"

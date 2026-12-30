@@ -38,6 +38,39 @@ impl SpectrogramBuffer {
         }
     }
 
+    /// Allocate a spectrogram buffer storing only raw dB values (for GPU realtime rendering
+    /// where palette coloring and dithering run in WGSL without a CPU RGBA staging buffer).
+    pub fn new_values_only(width: usize, height: usize) -> Self {
+        let len = width * height;
+        Self {
+            width,
+            height,
+            values: vec![f32::NEG_INFINITY; len],
+            rgba: Vec::new(),
+            has_data: false,
+        }
+    }
+
+    /// Store raw dB values for a single column without running CPU palette/RGBA conversion.
+    pub fn set_column_values(&mut self, col: usize, bands: &[f32]) {
+        if col >= self.width || bands.len() != self.height {
+            return;
+        }
+        let col_offset = col * self.height;
+        self.values[col_offset..col_offset + self.height].copy_from_slice(bands);
+        self.has_data = true;
+    }
+
+    fn ensure_rgba_allocated(&mut self) {
+        let expected = self.width * self.height * 4;
+        if self.rgba.len() != expected {
+            self.rgba = vec![0u8; expected];
+            for px in self.rgba.as_chunks_mut::<4>().0 {
+                px[3] = 255;
+            }
+        }
+    }
+
     pub fn set_column(
         &mut self,
         col: usize,
@@ -49,6 +82,7 @@ impl SpectrogramBuffer {
         if col >= self.width || bands.len() != self.height {
             return;
         }
+        self.ensure_rgba_allocated();
         let col_offset = col * self.height;
         self.values[col_offset..col_offset + self.height].copy_from_slice(bands);
 
@@ -67,35 +101,58 @@ impl SpectrogramBuffer {
         self.has_data = true;
     }
 
-    /// Re-render 8-bit dithered RGBA pixels from cached dB values (instant palette / dB range change).
+    /// Re-render 8-bit dithered RGBA pixels from cached dB values across CPU cores
+    /// (instant palette / dB range change even on maximized windows).
     pub fn recolor(&mut self, palette: Palette, lrange: i32, urange: i32) {
         if self.width == 0 || self.height == 0 {
             return;
         }
+        self.ensure_rgba_allocated();
+        let width = self.width;
+        let height = self.height;
         let range = (urange - lrange).max(1) as f64;
         let ur = urange as f64;
         let lr = lrange as f64;
+        let values = &self.values;
 
-        for col in 0..self.width {
-            let col_offset = col * self.height;
-            for y in 0..self.height {
-                let val = self.values[col_offset + y];
-                let row = self.height - y - 1;
-                let color = if val.is_infinite() && val.is_sign_negative() {
-                    [0, 0, 0, 255]
-                } else {
-                    let clamped = (val as f64).clamp(lr, ur);
-                    let level = (clamped - lr) / range;
-                    palette_rgba_dithered(palette, level, col, row)
-                };
-                let idx = (row * self.width + col) * 4;
-                self.rgba[idx..idx + 4].copy_from_slice(&color);
+        let render_rows = |start_row: usize, chunk: &mut [u8]| {
+            let row_stride = width * 4;
+            for (local_row, row_pixels) in chunk.chunks_exact_mut(row_stride).enumerate() {
+                let row = start_row + local_row;
+                let y = height - row - 1;
+                for col in 0..width {
+                    let val = values[col * height + y];
+                    let color = if val.is_infinite() && val.is_sign_negative() {
+                        [0, 0, 0, 255]
+                    } else {
+                        let clamped = (val as f64).clamp(lr, ur);
+                        let level = (clamped - lr) / range;
+                        palette_rgba_dithered(palette, level, col, row)
+                    };
+                    let idx = col * 4;
+                    row_pixels[idx..idx + 4].copy_from_slice(&color);
+                }
             }
+        };
+
+        let threads = render_threads(width * height, height);
+        if threads <= 1 {
+            render_rows(0, &mut self.rgba);
+            return;
         }
+
+        let rows_per_chunk = height.div_ceil(threads);
+        let chunk_elems = rows_per_chunk * width * 4;
+        std::thread::scope(|scope| {
+            for (chunk_idx, chunk) in self.rgba.chunks_mut(chunk_elems).enumerate() {
+                let start_row = chunk_idx * rows_per_chunk;
+                scope.spawn(move || render_rows(start_row, chunk));
+            }
+        });
     }
 
     /// Render the cached dB spectrogram directly into a 16-bit-per-channel RGBA buffer
-    /// (`width * height * 4`, row-major top-down) for high-precision PNG export.
+    /// (`width * height * 4`, row-major top-down) across CPU cores for high-precision PNG export.
     pub fn to_rgba16(&self, palette: Palette, lrange: i32, urange: i32) -> Vec<u16> {
         let len = self.width * self.height;
         let mut rgba = vec![0u16; len * 4];
@@ -103,28 +160,61 @@ impl SpectrogramBuffer {
             return rgba;
         }
 
+        let width = self.width;
+        let height = self.height;
         let range = (urange - lrange).max(1) as f64;
         let ur = urange as f64;
         let lr = lrange as f64;
+        let values = &self.values;
 
-        for col in 0..self.width {
-            let col_offset = col * self.height;
-            for y in 0..self.height {
-                let val = self.values[col_offset + y];
-                let color = if val.is_infinite() && val.is_sign_negative() {
-                    [0, 0, 0, u16::MAX]
-                } else {
-                    let clamped = (val as f64).clamp(lr, ur);
-                    let level = (clamped - lr) / range;
-                    palette_rgba16(palette, level)
-                };
-                let row = self.height - y - 1;
-                let idx = (row * self.width + col) * 4;
-                rgba[idx..idx + 4].copy_from_slice(&color);
+        let render_rows = |start_row: usize, chunk: &mut [u16]| {
+            let row_stride = width * 4;
+            for (local_row, row_pixels) in chunk.chunks_exact_mut(row_stride).enumerate() {
+                let row = start_row + local_row;
+                let y = height - row - 1;
+                for col in 0..width {
+                    let val = values[col * height + y];
+                    let color = if val.is_infinite() && val.is_sign_negative() {
+                        [0, 0, 0, u16::MAX]
+                    } else {
+                        let clamped = (val as f64).clamp(lr, ur);
+                        let level = (clamped - lr) / range;
+                        palette_rgba16(palette, level)
+                    };
+                    let idx = col * 4;
+                    row_pixels[idx..idx + 4].copy_from_slice(&color);
+                }
             }
+        };
+
+        let threads = render_threads(len, height);
+        if threads <= 1 {
+            render_rows(0, &mut rgba);
+            return rgba;
         }
+
+        let rows_per_chunk = height.div_ceil(threads);
+        let chunk_elems = rows_per_chunk * width * 4;
+        std::thread::scope(|scope| {
+            for (chunk_idx, chunk) in rgba.chunks_mut(chunk_elems).enumerate() {
+                let start_row = chunk_idx * rows_per_chunk;
+                scope.spawn(move || render_rows(start_row, chunk));
+            }
+        });
+
         rgba
     }
+}
+
+fn render_threads(pixels: usize, rows: usize) -> usize {
+    if pixels < 32_768 || rows < 4 {
+        return 1;
+    }
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(rows)
+        .clamp(1, 16)
 }
 
 #[cfg(test)]
@@ -225,5 +315,29 @@ mod tests {
         // Unpopulated column 1 stays opaque 16-bit black
         assert_eq!(px(0, 1), [0, 0, 0, u16::MAX]);
         assert_eq!(px(1, 1), [0, 0, 0, u16::MAX]);
+    }
+
+    #[test]
+    fn multicore_recolor_and_to_rgba16_match_expected_pixels() {
+        // 256x256 = 65,536 pixels exceeds the multi-core threshold (32,768)
+        let (w, h) = (256usize, 256usize);
+        let mut buf = SpectrogramBuffer::new(w, h);
+        let bands: Vec<f32> = (0..h)
+            .map(|y| -120.0 + (y as f32 / (h - 1) as f32) * 120.0)
+            .collect();
+        for col in 0..w {
+            buf.set_column(col, &bands, Palette::Spektherum, -120, 0);
+        }
+
+        buf.recolor(Palette::Mono, -120, 0);
+        // Top row (y = h - 1 -> 0 dB) is white, bottom row (y = 0 -> -120 dB) is black
+        assert_eq!(&buf.rgba[0..4], &[255, 255, 255, 255]);
+        let last_row = (h - 1) * w * 4;
+        assert_eq!(&buf.rgba[last_row..last_row + 4], &[0, 0, 0, 255]);
+
+        let rgba16 = buf.to_rgba16(Palette::Mono, -120, 0);
+        assert_eq!(rgba16.len(), w * h * 4);
+        assert_eq!(&rgba16[0..4], &[u16::MAX, u16::MAX, u16::MAX, u16::MAX]);
+        assert_eq!(&rgba16[last_row..last_row + 4], &[0, 0, 0, u16::MAX]);
     }
 }

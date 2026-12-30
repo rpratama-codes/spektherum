@@ -1,5 +1,6 @@
 pub mod buffer;
 pub mod export;
+pub mod gpu;
 pub mod ruler;
 
 pub use buffer::SpectrogramBuffer;
