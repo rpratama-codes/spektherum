@@ -3,15 +3,18 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use ab_glyph::{Font, FontVec, PxScale, ScaleFont, point};
-use image::{DynamicImage, Rgba, RgbaImage, imageops};
+use image::{DynamicImage, ImageBuffer, Rgba, RgbaImage, imageops};
 
-use crate::core::palette::{Palette, build_palette_rgba};
+use crate::core::palette::{Palette, build_palette_rgba16, dither_u16_to_u8};
 use crate::render::buffer::SpectrogramBuffer;
 use crate::render::ruler::{
     BPAD, GAP, LPAD, RPAD, RULER, RulerPosition, TICK_GAP, TICK_LEN, TPAD, density_ruler_spec,
     freq_ruler_spec, time_ruler_spec,
 };
 use crate::{PACKAGE_NAME, PACKAGE_VERSION};
+
+/// 16-bit-per-channel RGBA image buffer used for high-bit-depth spectrogram rendering and PNG export.
+pub type Rgba16Image = ImageBuffer<Rgba<u16>, Vec<u16>>;
 
 /// Supported raster formats for spectrogram image export.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -212,7 +215,7 @@ fn measure_text(font: &FontVec, scale: PxScale, text: &str) -> (f32, f32) {
     (width, height)
 }
 
-fn draw_text(img: &mut RgbaImage, font: &FontVec, scale: PxScale, x: f32, y: f32, text: &str) {
+fn draw_text16(img: &mut Rgba16Image, font: &FontVec, scale: PxScale, x: f32, y: f32, text: &str) {
     let scaled = font.as_scaled(scale);
     let baseline = y + scaled.ascent();
     let mut cursor_x = x;
@@ -232,13 +235,13 @@ fn draw_text(img: &mut RgbaImage, font: &FontVec, scale: PxScale, x: f32, y: f32
                 let px = bounds.min.x as i32 + gx as i32;
                 let py = bounds.min.y as i32 + gy as i32;
                 if px >= 0 && py >= 0 && px < img_w && py < img_h {
-                    let alpha = cov.clamp(0.0, 1.0);
+                    let alpha = f64::from(cov.clamp(0.0, 1.0));
                     let dst = img.get_pixel_mut(px as u32, py as u32);
                     for c in 0..3 {
-                        let blended = dst[c] as f32 * (1.0 - alpha) + 255.0 * alpha;
-                        dst[c] = blended.round().clamp(0.0, 255.0) as u8;
+                        let blended = f64::from(dst[c]) * (1.0 - alpha) + 65_535.0 * alpha;
+                        dst[c] = blended.round().clamp(0.0, 65_535.0) as u16;
                     }
-                    dst[3] = 255;
+                    dst[3] = u16::MAX;
                 }
             });
         }
@@ -279,7 +282,7 @@ fn trim_text(font: &FontVec, scale: PxScale, s: &str, max_width: f32, trim_end: 
     }
 }
 
-fn draw_hline(img: &mut RgbaImage, x0: i32, x1: i32, y: i32, color: Rgba<u8>) {
+fn draw_hline16(img: &mut Rgba16Image, x0: i32, x1: i32, y: i32, color: Rgba<u16>) {
     if y < 0 || y >= img.height() as i32 {
         return;
     }
@@ -290,7 +293,7 @@ fn draw_hline(img: &mut RgbaImage, x0: i32, x1: i32, y: i32, color: Rgba<u8>) {
     }
 }
 
-fn draw_vline(img: &mut RgbaImage, x: i32, y0: i32, y1: i32, color: Rgba<u8>) {
+fn draw_vline16(img: &mut Rgba16Image, x: i32, y0: i32, y1: i32, color: Rgba<u16>) {
     if x < 0 || x >= img.width() as i32 {
         return;
     }
@@ -301,12 +304,33 @@ fn draw_vline(img: &mut RgbaImage, x: i32, y0: i32, y1: i32, color: Rgba<u8>) {
     }
 }
 
-/// Render the full spectrogram view (axes, rulers, palette, labels, border) into an `RgbaImage`.
-pub fn render_to_image(params: &RenderParams<'_>) -> RgbaImage {
+/// Convert a 16-bit RGBA image to 8-bit RGBA using lightweight 4x4 Bayer ordered dithering.
+fn dither_rgba16_to_rgba8(img16: &Rgba16Image) -> RgbaImage {
+    let (w, h) = img16.dimensions();
+    let mut out = RgbaImage::new(w, h);
+    for (x, y, px) in img16.enumerate_pixels() {
+        let xi = x as usize;
+        let yi = y as usize;
+        out.put_pixel(
+            x,
+            y,
+            Rgba([
+                dither_u16_to_u8(px[0], xi, yi),
+                dither_u16_to_u8(px[1], xi, yi),
+                dither_u16_to_u8(px[2], xi, yi),
+                (u32::from(px[3]) * 255 / 65_535) as u8,
+            ]),
+        );
+    }
+    out
+}
+
+/// Render the full spectrogram view (axes, rulers, palette, labels, border) into a 16-bit-per-channel `Rgba16Image`.
+pub fn render_to_image16(params: &RenderParams<'_>) -> Rgba16Image {
     let w = params.width.max(1);
     let h = params.height.max(1);
-    let mut img = RgbaImage::from_pixel(w, h, Rgba([0, 0, 0, 255]));
-    let white = Rgba([255, 255, 255, 255]);
+    let mut img = Rgba16Image::from_pixel(w, h, Rgba([0, 0, 0, u16::MAX]));
+    let white = Rgba([u16::MAX, u16::MAX, u16::MAX, u16::MAX]);
 
     let lpad = LPAD as i32;
     let tpad = TPAD as i32;
@@ -339,8 +363,8 @@ pub fn render_to_image(params: &RenderParams<'_>) -> RgbaImage {
     if let (Some(nf), Some(bf)) = (normal_font.as_ref(), bold_font) {
         let bx = (w as i32 - rpad + gap) as f32;
         let by = tpad as f32 - gap as f32 - small_h - normal_h - 2.0;
-        draw_text(&mut img, bf, normal_scale, bx, by, PACKAGE_NAME);
-        draw_text(
+        draw_text16(&mut img, bf, normal_scale, bx, by, PACKAGE_NAME);
+        draw_text16(
             &mut img,
             nf,
             small_scale,
@@ -351,14 +375,16 @@ pub fn render_to_image(params: &RenderParams<'_>) -> RgbaImage {
     }
 
     if spec_w > 0 && spec_h > 0 {
-        // Draw scaled spectrogram bitmap
+        // Render and scale spectrogram bitmap directly in 16-bit precision from raw dB values
         if params.buffer.width > 0
             && params.buffer.height > 0
             && params.buffer.has_data
-            && let Some(src) = RgbaImage::from_raw(
+            && let Some(src) = Rgba16Image::from_raw(
                 params.buffer.width as u32,
                 params.buffer.height as u32,
-                params.buffer.rgba.clone(),
+                params
+                    .buffer
+                    .to_rgba16(params.palette, params.lrange, params.urange),
             )
         {
             let scaled = imageops::resize(
@@ -374,7 +400,7 @@ pub fn render_to_image(params: &RenderParams<'_>) -> RgbaImage {
         if let (Some(nf), Some(bf)) = (normal_font.as_ref(), bold_font) {
             if !params.title.is_empty() {
                 let trimmed = trim_text(bf, large_scale, params.title, spec_w as f32, false);
-                draw_text(
+                draw_text16(
                     &mut img,
                     bf,
                     large_scale,
@@ -385,7 +411,7 @@ pub fn render_to_image(params: &RenderParams<'_>) -> RgbaImage {
             }
             if !params.description.is_empty() {
                 let trimmed = trim_text(nf, normal_scale, params.description, spec_w as f32, true);
-                draw_text(
+                draw_text16(
                     &mut img,
                     nf,
                     normal_scale,
@@ -403,7 +429,7 @@ pub fn render_to_image(params: &RenderParams<'_>) -> RgbaImage {
                     let tx = lpad as f32 + tick.pos;
                     let ty = (h as i32 - bpad) as f32;
                     let (lw, _) = measure_text(nf, small_scale, &tick.label);
-                    draw_text(
+                    draw_text16(
                         &mut img,
                         nf,
                         small_scale,
@@ -411,7 +437,7 @@ pub fn render_to_image(params: &RenderParams<'_>) -> RgbaImage {
                         ty + TICK_GAP,
                         &tick.label,
                     );
-                    draw_vline(
+                    draw_vline16(
                         &mut img,
                         tx.round() as i32,
                         ty.round() as i32,
@@ -429,7 +455,7 @@ pub fn render_to_image(params: &RenderParams<'_>) -> RgbaImage {
                     let tx = lpad as f32;
                     let ty = tpad as f32 + tick.pos;
                     let (lw, lh) = measure_text(nf, small_scale, &tick.label);
-                    draw_text(
+                    draw_text16(
                         &mut img,
                         nf,
                         small_scale,
@@ -437,7 +463,7 @@ pub fn render_to_image(params: &RenderParams<'_>) -> RgbaImage {
                         ty - lh / 2.0,
                         &tick.label,
                     );
-                    draw_hline(
+                    draw_hline16(
                         &mut img,
                         tx.round() as i32,
                         (tx - TICK_LEN).round() as i32,
@@ -449,15 +475,15 @@ pub fn render_to_image(params: &RenderParams<'_>) -> RgbaImage {
         }
 
         // Border around spectrogram
-        draw_hline(&mut img, lpad, lpad + spec_w - 1, tpad, white);
-        draw_hline(&mut img, lpad, lpad + spec_w - 1, tpad + spec_h - 1, white);
-        draw_vline(&mut img, lpad, tpad, tpad + spec_h - 1, white);
-        draw_vline(&mut img, lpad + spec_w - 1, tpad, tpad + spec_h - 1, white);
+        draw_hline16(&mut img, lpad, lpad + spec_w - 1, tpad, white);
+        draw_hline16(&mut img, lpad, lpad + spec_w - 1, tpad + spec_h - 1, white);
+        draw_vline16(&mut img, lpad, tpad, tpad + spec_h - 1, white);
+        draw_vline16(&mut img, lpad + spec_w - 1, tpad, tpad + spec_h - 1, white);
 
-        // Palette bar
+        // 16-bit palette bar
         let pal_h = (spec_h + 1).max(1) as u32;
-        let pal_rgba = build_palette_rgba(params.palette, ruler_w as u32, pal_h);
-        if let Some(pal_img) = RgbaImage::from_raw(ruler_w as u32, pal_h, pal_rgba) {
+        let pal_rgba16 = build_palette_rgba16(params.palette, ruler_w as u32, pal_h);
+        if let Some(pal_img) = Rgba16Image::from_raw(ruler_w as u32, pal_h, pal_rgba16) {
             imageops::replace(
                 &mut img,
                 &pal_img,
@@ -475,7 +501,7 @@ pub fn render_to_image(params: &RenderParams<'_>) -> RgbaImage {
                 let ty = tpad as f32 + tick.pos;
                 let (_, lh) = measure_text(nf, small_scale, &tick.label);
                 if spec.pos == RulerPosition::Right {
-                    draw_text(
+                    draw_text16(
                         &mut img,
                         nf,
                         small_scale,
@@ -483,7 +509,7 @@ pub fn render_to_image(params: &RenderParams<'_>) -> RgbaImage {
                         ty - lh / 2.0,
                         &tick.label,
                     );
-                    draw_hline(
+                    draw_hline16(
                         &mut img,
                         rx.round() as i32,
                         (rx + TICK_LEN).round() as i32,
@@ -498,11 +524,18 @@ pub fn render_to_image(params: &RenderParams<'_>) -> RgbaImage {
     img
 }
 
+/// Render the full spectrogram view into an 8-bit `RgbaImage` (16-bit pipeline dithered down to 8-bit).
+pub fn render_to_image(params: &RenderParams<'_>) -> RgbaImage {
+    dither_rgba16_to_rgba8(&render_to_image16(params))
+}
+
 pub fn save_png(path: &Path, params: &RenderParams<'_>) -> Result<(), String> {
     save_image(path, params, ExportImageFormat::Png)
 }
 
 /// Renders and saves the spectrogram image in the requested raster format.
+/// PNG is written at full 16-bit-per-channel RGBA; 8-bit formats (JPEG, WebP, BMP)
+/// are converted using lightweight 4x4 Bayer ordered dithering.
 /// Automatically creates missing parent directories.
 pub fn save_image(
     path: &Path,
@@ -514,15 +547,17 @@ pub fn save_image(
             .map_err(|e| format!("Failed to create folder {}: {e}", parent.display()))?;
     }
 
-    let img = render_to_image(params);
+    let img16 = render_to_image16(params);
     let result = match format {
+        ExportImageFormat::Png => img16.save_with_format(path, format.to_image_format()),
         ExportImageFormat::Jpeg => {
-            // JPEG does not support alpha; convert RGBA -> RGB cleanly.
-            let rgb = DynamicImage::ImageRgba8(img).to_rgb8();
+            // JPEG is 8-bit RGB without alpha; dither down from 16-bit cleanly.
+            let rgb = DynamicImage::ImageRgba8(dither_rgba16_to_rgba8(&img16)).to_rgb8();
             rgb.save_with_format(path, format.to_image_format())
         }
-        ExportImageFormat::Png | ExportImageFormat::Webp | ExportImageFormat::Bmp => {
-            img.save_with_format(path, format.to_image_format())
+        ExportImageFormat::Webp | ExportImageFormat::Bmp => {
+            let img8 = dither_rgba16_to_rgba8(&img16);
+            img8.save_with_format(path, format.to_image_format())
         }
     };
 
@@ -646,5 +681,53 @@ mod tests {
             assert!(meta.len() > 100, "unexpectedly tiny {fmt:?} output");
             let _ = fs::remove_file(&out);
         }
+    }
+
+    #[test]
+    fn save_png_writes_16bit_rgba_png_with_fine_gradient() {
+        let mut buf = SpectrogramBuffer::new(16, 16);
+        let mut bands = [0.0f32; 16];
+        for (i, slot) in bands.iter_mut().enumerate() {
+            *slot = -60.0 + (i as f32) * 0.1;
+        }
+        for col in 0..16 {
+            buf.set_column(col, &bands, Palette::Mono, -120, 0);
+        }
+        let params = RenderParams {
+            width: 320,
+            height: 240,
+            buffer: &buf,
+            palette: Palette::Mono,
+            urange: 0,
+            lrange: -120,
+            duration: 5.0,
+            sample_rate: 48_000,
+            title: "16bit.flac",
+            description: "FLAC, 48000 Hz, 24 bits",
+        };
+
+        let out = std::env::temp_dir().join(format!(
+            "spektherum_16bit_png_test_{}.png",
+            std::process::id()
+        ));
+        save_png(&out, &params).expect("16-bit PNG export should succeed");
+
+        let decoded = image::open(&out).expect("16-bit PNG should decode cleanly");
+        assert_eq!(decoded.color(), image::ColorType::Rgba16);
+        let rgba16 = decoded
+            .as_rgba16()
+            .expect("decoded PNG should be 16-bit RGBA");
+        assert_eq!(rgba16.dimensions(), (320, 240));
+
+        // Verify palette bar uses true 16-bit values (not merely 8-bit values scaled by 257)
+        let pal_x = 320 - RPAD as u32 + GAP as u32 + 2;
+        let has_non_8bit_step =
+            (TPAD as u32..(240 - BPAD as u32)).any(|y| rgba16.get_pixel(pal_x, y)[0] % 257 != 0);
+        assert!(
+            has_non_8bit_step,
+            "expected 16-bit PNG palette gradient to contain sub-8-bit values"
+        );
+
+        let _ = fs::remove_file(&out);
     }
 }
