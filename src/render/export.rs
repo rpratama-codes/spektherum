@@ -181,7 +181,7 @@ fn load_system_font(bold: bool) -> Option<FontVec> {
         }
     }
 
-    // 2. Fallback to standard Linux static TrueType font paths.
+    // 2. Fallback to standard Linux and macOS static TrueType font paths.
     let candidates: &[&str] = if bold {
         &[
             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
@@ -190,6 +190,9 @@ fn load_system_font(bold: bool) -> Option<FontVec> {
             "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
             "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
             "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+            "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+            "/System/Library/Fonts/Supplemental/Verdana Bold.ttf",
+            "/System/Library/Fonts/SFNS.ttf",
         ]
     } else {
         &[
@@ -199,6 +202,9 @@ fn load_system_font(bold: bool) -> Option<FontVec> {
             "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
             "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
             "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "/System/Library/Fonts/Supplemental/Verdana.ttf",
+            "/System/Library/Fonts/SFNS.ttf",
         ]
     };
 

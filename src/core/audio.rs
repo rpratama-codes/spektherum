@@ -274,6 +274,40 @@ pub fn normalize_metadata_key(raw: &str) -> Option<String> {
     }
 }
 
+fn resolve_media_tool(tool: &str) -> PathBuf {
+    // 1. Check alongside the running executable (e.g. bundled inside a macOS .app).
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let bundled = dir.join(tool);
+        if bundled.is_file() {
+            return bundled;
+        }
+    }
+
+    // 2. Respect PATH first so user/CI-installed tools take precedence.
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let candidate = dir.join(tool);
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+
+    // 3. Fallback to standard macOS package manager paths when launched from Finder/LaunchServices
+    // with a minimal PATH (/usr/bin:/bin:/usr/sbin:/sbin).
+    #[cfg(target_os = "macos")]
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"] {
+        let candidate = Path::new(dir).join(tool);
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+
+    PathBuf::from(tool)
+}
+
 static META_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Losslessly writes metadata `tags` to `path` via `ffmpeg` stream copy (`-c copy`)
@@ -300,7 +334,7 @@ pub fn write_audio_metadata(path: &Path, tags: &[(String, String)]) -> Result<()
         seq
     ));
 
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = Command::new(resolve_media_tool("ffmpeg"));
     cmd.args(["-v", "error", "-nostdin", "-y", "-i"])
         .arg(path)
         .args([
@@ -388,7 +422,7 @@ pub fn probe_audio(path: &Path, stream: usize) -> AudioInfo {
         return AudioInfo::with_error(path.to_path_buf(), AudioError::CannotOpenFile);
     }
 
-    let output = match Command::new("ffprobe")
+    let output = match Command::new(resolve_media_tool("ffprobe"))
         .args([
             "-v",
             "quiet",
@@ -608,7 +642,7 @@ impl AudioDecoder {
         }
 
         let map_spec = format!("0:a:{}", info.audio_stream_index);
-        let mut child = Command::new("ffmpeg")
+        let mut child = Command::new(resolve_media_tool("ffmpeg"))
             .args(["-v", "error", "-nostdin", "-i"])
             .arg(&info.path)
             .args([
