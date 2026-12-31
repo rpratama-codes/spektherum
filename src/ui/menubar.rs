@@ -1,8 +1,14 @@
-use iced::widget::{Space, button, column, container, mouse_area, opaque, row, rule, stack, text};
-use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Shadow, Vector};
+use iced::widget::{Space, column, container, mouse_area, row};
+#[cfg(not(target_os = "macos"))]
+use iced::widget::{button, opaque, rule, stack, text};
+use iced::{Alignment, Background, Color, Element, Length, Padding};
+#[cfg(not(target_os = "macos"))]
+use iced::{Border, Shadow, Vector};
 
 use crate::core::palette::Palette;
-use crate::core::pipeline::{MAX_FFT_BITS, MAX_RANGE, MIN_FFT_BITS, MIN_RANGE, WindowFunction};
+use crate::core::pipeline::WindowFunction;
+#[cfg(not(target_os = "macos"))]
+use crate::core::pipeline::{MAX_FFT_BITS, MAX_RANGE, MIN_FFT_BITS, MIN_RANGE};
 use crate::ui::context_menu::TextContextTarget;
 use crate::ui::message::{ActiveMenu, Message};
 use crate::ui::typography;
@@ -10,11 +16,17 @@ use crate::ui::typography;
 pub const MENUBAR_HEIGHT: f32 = 30.0;
 
 const BAR_LEFT_PAD: f32 = 6.0;
+#[cfg(not(target_os = "macos"))]
 const MENU_BTN_SPACING: f32 = 2.0;
+#[cfg(not(target_os = "macos"))]
 const FILE_BTN_W: f32 = 44.0;
+#[cfg(not(target_os = "macos"))]
 const VIEW_BTN_W: f32 = 48.0;
+#[cfg(not(target_os = "macos"))]
 const ANALYSIS_BTN_W: f32 = 68.0;
+#[cfg(not(target_os = "macos"))]
 const HELP_BTN_W: f32 = 48.0;
+#[cfg(not(target_os = "macos"))]
 const DROPDOWN_WIDTH: f32 = 236.0;
 
 pub struct MenubarState<'a> {
@@ -37,20 +49,6 @@ pub struct MenubarState<'a> {
 }
 
 pub fn menubar<'a>(state: &MenubarState<'a>) -> Element<'a, Message> {
-    let menu_buttons = row![
-        top_menu_button("File", ActiveMenu::File, FILE_BTN_W, state.active_menu),
-        top_menu_button("View", ActiveMenu::View, VIEW_BTN_W, state.active_menu),
-        top_menu_button(
-            "Analysis",
-            ActiveMenu::Analysis,
-            ANALYSIS_BTN_W,
-            state.active_menu,
-        ),
-        top_menu_button("Help", ActiveMenu::Help, HELP_BTN_W, state.active_menu),
-    ]
-    .spacing(MENU_BTN_SPACING)
-    .align_y(Alignment::Center);
-
     let (right_text, right_color) = if let Some(notice) = state.status_notice {
         (notice.to_string(), typography::COLOR_WARNING)
     } else if state.is_loading {
@@ -89,8 +87,31 @@ pub fn menubar<'a>(state: &MenubarState<'a>) -> Element<'a, Message> {
         }
     };
 
-    let bar_row = row![menu_buttons, right_area]
-        .spacing(8)
+    #[cfg(not(target_os = "macos"))]
+    let bar_row = {
+        let menu_buttons = row![
+            top_menu_button("File", ActiveMenu::File, FILE_BTN_W, state.active_menu),
+            top_menu_button("View", ActiveMenu::View, VIEW_BTN_W, state.active_menu),
+            top_menu_button(
+                "Analysis",
+                ActiveMenu::Analysis,
+                ANALYSIS_BTN_W,
+                state.active_menu,
+            ),
+            top_menu_button("Help", ActiveMenu::Help, HELP_BTN_W, state.active_menu),
+        ]
+        .spacing(MENU_BTN_SPACING)
+        .align_y(Alignment::Center);
+
+        row![menu_buttons, right_area]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .width(Length::Fill)
+            .height(Length::Fill)
+    };
+
+    #[cfg(target_os = "macos")]
+    let bar_row = row![right_area]
         .align_y(Alignment::Center)
         .width(Length::Fill)
         .height(Length::Fill);
@@ -115,6 +136,12 @@ pub fn menubar<'a>(state: &MenubarState<'a>) -> Element<'a, Message> {
         .into()
 }
 
+#[cfg(target_os = "macos")]
+pub fn menu_dropdown_overlay<'a>(_state: &MenubarState<'a>) -> Option<Element<'a, Message>> {
+    None
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn menu_dropdown_overlay<'a>(state: &MenubarState<'a>) -> Option<Element<'a, Message>> {
     if state.active_menu == ActiveMenu::None {
         return None;
@@ -187,6 +214,7 @@ pub fn menu_dropdown_overlay<'a>(state: &MenubarState<'a>) -> Option<Element<'a,
     )
 }
 
+#[cfg(not(target_os = "macos"))]
 fn file_menu_items<'a>(state: &MenubarState<'a>) -> Element<'a, Message> {
     let save_meta_label = if state.metadata_dirty {
         "Save Metadata... •"
@@ -219,6 +247,7 @@ fn file_menu_items<'a>(state: &MenubarState<'a>) -> Element<'a, Message> {
     .into()
 }
 
+#[cfg(not(target_os = "macos"))]
 fn view_menu_items<'a>(state: &MenubarState<'a>) -> Element<'a, Message> {
     let pal_label = |p: Palette| {
         if state.palette == p {
@@ -288,6 +317,7 @@ fn view_menu_items<'a>(state: &MenubarState<'a>) -> Element<'a, Message> {
     .into()
 }
 
+#[cfg(not(target_os = "macos"))]
 fn analysis_menu_items<'a>(state: &MenubarState<'a>) -> Element<'a, Message> {
     let wf_label = |wf: WindowFunction| {
         if state.window_function == wf {
@@ -363,6 +393,7 @@ fn analysis_menu_items<'a>(state: &MenubarState<'a>) -> Element<'a, Message> {
     .into()
 }
 
+#[cfg(not(target_os = "macos"))]
 fn help_menu_items<'a>() -> Element<'a, Message> {
     column![
         menu_item("Online Manual", "F1", Some(Message::OpenHelp)),
@@ -373,6 +404,7 @@ fn help_menu_items<'a>() -> Element<'a, Message> {
     .into()
 }
 
+#[cfg(not(target_os = "macos"))]
 fn top_menu_button<'a>(
     label: &'a str,
     menu: ActiveMenu,
@@ -425,6 +457,7 @@ fn top_menu_button<'a>(
     mouse_area(btn).on_enter(Message::HoverMenu(menu)).into()
 }
 
+#[cfg(not(target_os = "macos"))]
 fn menu_item<'a>(
     label: impl Into<String>,
     shortcut: &'a str,
@@ -486,6 +519,7 @@ fn menu_item<'a>(
         .into()
 }
 
+#[cfg(not(target_os = "macos"))]
 fn menu_section_header<'a>(title: impl Into<String>) -> Element<'a, Message> {
     container(typography::group_heading(title.into()).color(typography::COLOR_MUTED))
         .padding([3, 10])
@@ -493,6 +527,7 @@ fn menu_section_header<'a>(title: impl Into<String>) -> Element<'a, Message> {
         .into()
 }
 
+#[cfg(not(target_os = "macos"))]
 fn menu_separator<'a>() -> Element<'a, Message> {
     container(rule::horizontal(1))
         .padding([3, 6])

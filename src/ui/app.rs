@@ -42,6 +42,8 @@ use crate::ui::input::{
     handle_runtime_event_with_status, handle_splitter_drag_event, last_cursor_position,
     last_cursor_window, map_shortcut,
 };
+#[cfg(target_os = "macos")]
+use crate::ui::macos_menu::{self, NativeMenuSnapshot};
 use crate::ui::menubar::{MENUBAR_HEIGHT, MenubarState, menu_dropdown_overlay, menubar};
 use crate::ui::message::{ActiveDialog, ActiveMenu, LaunchConfig, Message};
 use crate::ui::text_editing::{
@@ -60,6 +62,17 @@ const AUDIO_EXTENSIONS: &[&str] = &[
 
 fn load_app_icon() -> Option<window::Icon> {
     window::icon::from_file_data(ICON_PNG, Some(::image::ImageFormat::Png)).ok()
+}
+
+fn open_external_url(url: &str) {
+    #[cfg(target_os = "macos")]
+    let _ = Command::new("open").arg(url).spawn();
+
+    #[cfg(target_os = "windows")]
+    let _ = Command::new("cmd").args(["/C", "start", "", url]).spawn();
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let _ = Command::new("xdg-open").arg(url).spawn();
 }
 
 #[cfg(target_os = "linux")]
@@ -658,7 +671,33 @@ impl SpektherumApp {
             .unwrap_or_default()
     }
 
+    #[cfg(target_os = "macos")]
+    fn native_menu_snapshot(&self) -> NativeMenuSnapshot {
+        NativeMenuSnapshot {
+            palette: self.palette,
+            window_function: self.window_function,
+            fft_bits: self.fft_bits,
+            lrange: self.lrange,
+            urange: self.urange,
+            channels: self.channels,
+            channel: self.channel,
+            streams: self.streams,
+            stream: self.stream,
+            show_file_info: self.show_file_info,
+            can_save_spectrogram: self.can_save_spectrogram(),
+            can_save_metadata: self.can_save_metadata(),
+            metadata_dirty: self.metadata_dirty(),
+        }
+    }
+
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.update_inner(message);
+        #[cfg(target_os = "macos")]
+        macos_menu::sync(self.native_menu_snapshot());
+        task
+    }
+
+    fn update_inner(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::ToggleMenu(menu) => {
                 self.context_menu = None;
@@ -908,15 +947,13 @@ impl SpektherumApp {
             }
             Message::OpenHelp => {
                 self.active_menu = ActiveMenu::None;
-                let _ = Command::new("xdg-open")
-                    .arg("https://github.com/rpratama-codes/spektherum/blob/main/MANUAL.md")
-                    .spawn();
+                open_external_url(
+                    "https://github.com/rpratama-codes/spektherum/blob/main/MANUAL.md",
+                );
             }
             Message::OpenWebsite => {
                 self.active_menu = ActiveMenu::None;
-                let _ = Command::new("xdg-open")
-                    .arg("https://github.com/rpratama-codes/spektherum")
-                    .spawn();
+                open_external_url("https://github.com/rpratama-codes/spektherum");
             }
             Message::Quit => {
                 self.active_menu = ActiveMenu::None;
@@ -1375,7 +1412,15 @@ impl SpektherumApp {
                     return window::run(id, extract_wayland_display)
                         .map(Message::WaylandDisplayReady);
                 }
-                #[cfg(not(target_os = "linux"))]
+                #[cfg(target_os = "macos")]
+                if id == self.main_window {
+                    let snapshot = self.native_menu_snapshot();
+                    return window::run(id, move |_| {
+                        macos_menu::install(snapshot);
+                    })
+                    .discard();
+                }
+                #[cfg(not(any(target_os = "linux", target_os = "macos")))]
                 let _ = id;
             }
             Message::WindowCloseRequested(id) => {
@@ -1579,19 +1624,17 @@ impl SpektherumApp {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let base = event::listen_with(handle_runtime_event_with_status);
-        let close_reqs = window::close_requests().map(Message::WindowCloseRequested);
-        let closes = window::close_events().map(Message::WindowClosed);
+        let mut subs = vec![
+            event::listen_with(handle_runtime_event_with_status),
+            window::close_requests().map(Message::WindowCloseRequested),
+            window::close_events().map(Message::WindowClosed),
+        ];
+        #[cfg(target_os = "macos")]
+        subs.push(macos_menu::subscription());
         if self.is_dragging_splitter {
-            Subscription::batch([
-                base,
-                close_reqs,
-                closes,
-                event::listen().filter_map(handle_splitter_drag_event),
-            ])
-        } else {
-            Subscription::batch([base, close_reqs, closes])
+            subs.push(event::listen().filter_map(handle_splitter_drag_event));
         }
+        Subscription::batch(subs)
     }
 
     pub fn view(&self, window_id: window::Id) -> Element<'_, Message> {

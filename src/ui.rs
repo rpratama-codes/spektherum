@@ -5,6 +5,8 @@ pub mod dialogs;
 pub mod gpu_spectrogram;
 pub mod info_panel;
 pub mod input;
+#[cfg(target_os = "macos")]
+pub mod macos_menu;
 pub mod menubar;
 pub mod message;
 pub mod text_editing;
