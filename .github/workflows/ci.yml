@@ -40,11 +40,29 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core pkg-config libxkbcommon-dev libwayland-dev
 
-      - name: Install macOS system dependencies
+      - name: Install macOS system dependencies (MacPorts binary)
         if: matrix.os == 'macos'
         env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
-        run: brew install ffmpeg
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          MACOS_MAJOR="$(sw_vers -productVersion | cut -d. -f1)"
+          PKG_URL="$(gh release view --repo macports/macports-base --json assets --jq \
+            ".assets[] | select(.name | test(\"^MacPorts-.*-${MACOS_MAJOR}-.*\\\\.pkg$\")) | .url" | head -n 1)"
+          if [[ -z "${PKG_URL}" ]]; then
+            echo "Error: could not find MacPorts installer package for macOS ${MACOS_MAJOR}" >&2
+            exit 1
+          fi
+          echo "Downloading ${PKG_URL}"
+          curl -fL --retry 3 -o /tmp/MacPorts.pkg "${PKG_URL}"
+          sudo installer -pkg /tmp/MacPorts.pkg -target /
+          rm -f /tmp/MacPorts.pkg
+          echo "/opt/local/bin" >> "${GITHUB_PATH}"
+          echo "/opt/local/sbin" >> "${GITHUB_PATH}"
+          export PATH="/opt/local/bin:/opt/local/sbin:${PATH}"
+          sudo /opt/local/bin/port -N selfupdate
+          sudo /opt/local/bin/port -N -b install ffmpeg
+          which ffmpeg ffprobe
+          ffmpeg -version | head -n 1
 
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@stable
