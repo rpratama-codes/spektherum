@@ -1,4 +1,4 @@
-.PHONY: release release-tarball release-tarball-build appimage appimage-build install install-build uninstall check test fmt licenses clean-appimage clean-dist
+.PHONY: release release-tarball release-tarball-build appimage appimage-build dmg dmg-build install install-build uninstall check test fmt licenses clean-appimage clean-dmg clean-dist
 
 release:
 	cargo build --release --locked
@@ -14,6 +14,12 @@ appimage:
 
 appimage-build:
 	./scripts/bundle-appimage.sh --build
+
+dmg:
+	./scripts/bundle-dmg.sh
+
+dmg-build:
+	./scripts/bundle-dmg.sh --build
 
 install:
 	./scripts/install.sh --local
@@ -40,6 +46,9 @@ licenses:
 
 clean-appimage:
 	rm -rf target/appimage
+
+clean-dmg:
+	rm -rf target/dmg
 
 clean-dist:
 	rm -rf target/release-dist
