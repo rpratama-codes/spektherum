@@ -50,7 +50,7 @@ jobs:
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
           echo "Verified version=${CARGO_VERSION} tag=${TAG}"
 
-  build:
+  build-linux:
     name: Build Linux (${{ matrix.arch }})
     needs: verify
     runs-on: ${{ matrix.runner }}
@@ -133,9 +133,85 @@ jobs:
           path: target/upload/*
           if-no-files-found: error
 
+  build-macos:
+    name: Build macOS (${{ matrix.arch }})
+    needs: verify
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Install macOS system dependencies
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: brew install ffmpeg
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting, lints, and tests
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Smoke test release binary
+        run: |
+          ./target/release/spektherum --version
+          ./target/release/spektherum tests/samples/2ch-48000Hz-16bps.flac /tmp/spektherum-release-test.png 800 500
+          test -s /tmp/spektherum-release-test.png
+          file /tmp/spektherum-release-test.png
+          rm -f /tmp/spektherum-release-test.png
+
+      - name: Bundle macOS DMG
+        run: ./scripts/bundle-dmg.sh --arch "${{ matrix.arch }}"
+
+      - name: Smoke test macOS app bundle and DMG
+        run: |
+          DMG="target/dmg/Spektherum-${{ needs.verify.outputs.version }}-macos-${{ matrix.arch }}.dmg"
+          plutil -lint target/dmg/Spektherum.app/Contents/Info.plist
+          codesign --verify --deep --strict target/dmg/Spektherum.app
+          file target/dmg/Spektherum.app/Contents/MacOS/spektherum
+          ./target/dmg/Spektherum.app/Contents/MacOS/spektherum --version
+          ./target/dmg/Spektherum.app/Contents/MacOS/spektherum tests/samples/2ch-48000Hz-16bps.flac /tmp/spektherum-dmg-test.png 800 500
+          test -s /tmp/spektherum-dmg-test.png
+          rm -f /tmp/spektherum-dmg-test.png
+          hdiutil verify "${DMG}"
+
+      - name: Stage release artifacts
+        run: |
+          mkdir -p target/upload
+          cp "target/dmg/Spektherum-${{ needs.verify.outputs.version }}-macos-${{ matrix.arch }}.dmg" target/upload/
+          ls -lh target/upload
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-${{ matrix.arch }}
+          path: target/upload/*
+          if-no-files-found: error
+
   publish:
     name: Publish GitHub Release
-    needs: [verify, build]
+    needs: [verify, build-linux, build-macos]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -155,7 +231,7 @@ jobs:
         run: |
           cd dist
           ls -lh
-          sha256sum spektherum-*.tar.gz Spektherum-*.AppImage > SHA256SUMS
+          sha256sum spektherum-*.tar.gz Spektherum-*.AppImage Spektherum-*.dmg > SHA256SUMS
           cat SHA256SUMS
 
       - name: Create GitHub Release

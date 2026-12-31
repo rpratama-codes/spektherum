@@ -3,31 +3,48 @@ name: CI
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  test-and-build-linux:
-    name: Test & Build Linux (${{ matrix.arch }})
+  test-and-build:
+    name: Test & Build ${{ matrix.os }} (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-24.04
+          - os: linux
+            runner: ubuntu-24.04
             arch: x86_64
-          - runner: ubuntu-24.04-arm
+          - os: linux
+            runner: ubuntu-24.04-arm
             arch: aarch64
+          - os: macos
+            runner: macos-15
+            arch: arm64
+          - os: macos
+            runner: macos-15-intel
+            arch: x86_64
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
       - name: Install Linux system dependencies
+        if: matrix.os == 'linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core pkg-config libxkbcommon-dev libwayland-dev
+
+      - name: Install macOS system dependencies
+        if: matrix.os == 'macos'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: brew install ffmpeg
 
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -55,3 +72,13 @@ jobs:
           ./target/release/spektherum tests/samples/2ch-48000Hz-16bps.flac /tmp/spektherum-ci-test.png 800 500
           test -s /tmp/spektherum-ci-test.png
           file /tmp/spektherum-ci-test.png
+          rm -f /tmp/spektherum-ci-test.png
+
+      - name: Bundle and smoke test macOS DMG
+        if: matrix.os == 'macos'
+        run: |
+          ./scripts/bundle-dmg.sh --arch "${{ matrix.arch }}"
+          plutil -lint target/dmg/Spektherum.app/Contents/Info.plist
+          codesign --verify --deep --strict target/dmg/Spektherum.app
+          file target/dmg/Spektherum.app/Contents/MacOS/spektherum
+          ./target/dmg/Spektherum.app/Contents/MacOS/spektherum --version
